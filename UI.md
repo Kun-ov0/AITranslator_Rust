@@ -1,7 +1,7 @@
 # AITranslator → Rust + GPUI 重构提示词
 
 给编码 Agent（Claude Code / Codex / Cursor）分步执行的 vibecoding 提示词。
-旧工程：WPF (.NET 8) 的 AITranslator v2.2.3，位于本仓库 `AITranslator/`（只读参考，不改）。
+旧工程：WPF (.NET 8) 的 AITranslator v2.2.3（重构完成后已从仓库移除，仅作历史对照，不再修改）。
 新工程：Rust + [gpui-kit](https://github.com/longbridge/gpui-kit)（GPUI 的组件库与设计系统）。
 原则：**布局骨架不动，视觉换成 GPUI Kit 的语言——扁平、中性、克制、暗色优先；文案保持原味，不要 AI 味。**
 
@@ -25,7 +25,7 @@
 - 清晰度：Windows 下使用系统 `Microsoft YaHei UI` 字体，关闭 ClearType 子像素渲染并统一为灰度抗锯齿（`TextRenderingMode::Grayscale`），避免暗色主题与 125%/150% 缩放下出现彩边、锯齿；SVG 图标按 2x 超采样绘制。
 - 验收在 Windows 宿主机运行 `Release/aitranslator.exe`；WSL 内只做交叉编译、clippy/单测和临时调试。不要保留或交付 Linux 版的 `target/debug/aitranslator`，收尾时清理 Linux 构建产物，只保留 Windows 目标产物。
 
-1. 新建 `aitranslator-rs/`，与旧工程并列；旧 `AITranslator/` 只读。
+1. 新建 `aitranslator-rs/`，与旧工程并列；旧 WPF 工程只读，重构完成后已移除。
 2. 先让 Agent 安装并通读 gpui-kit 的两个 skill（**API 以本地 cargo 依赖的实际源码/文档为准，禁止凭记忆写接口**）：
 
    ```bash
