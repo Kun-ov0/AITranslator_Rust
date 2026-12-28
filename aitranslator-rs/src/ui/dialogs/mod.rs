@@ -676,7 +676,7 @@ fn fetch_latest_release() -> Result<(String, String, String), String> {
         .build()
         .map_err(|e| e.to_string())?;
     let resp = client
-        .get("https://api.github.com/repos/jxq1997216/AITranslator/releases/latest")
+        .get("https://api.github.com/repos/Kun-ov0/AITranslator_Rust/releases/latest")
         .send()
         .map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
@@ -699,7 +699,7 @@ fn fetch_latest_release() -> Result<(String, String, String), String> {
     let url = json
         .get("html_url")
         .and_then(|v| v.as_str())
-        .unwrap_or("https://github.com/jxq1997216/AITranslator")
+        .unwrap_or("https://github.com/Kun-ov0/AITranslator_Rust")
         .to_string();
     Ok((name, body, url))
 }

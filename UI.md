@@ -21,7 +21,7 @@
   GPUI_SHADERS_DIR=/tmp/gpui_shaders cargo build --release --target x86_64-pc-windows-gnu
   ```
 - 发布：只把 `target/x86_64-pc-windows-gnu/release/aitranslator.exe` 复制为 `/code/AITranslator/Release/aitranslator.exe`；`Release/` 下同时保留 `模板/`、`加载器/`、`Config.json`、`翻译数据/`，保证解压即用。
-- Windows 资源：exe 使用 `windows_subsystem = "windows"`（不弹控制台），嵌入多尺寸 `assets/Icon.ico`（16/20/24/32/40/48/64/128/256，图标组 ID 1，资源管理器、任务栏、托盘共用）、版本信息 `2.2.3` 和 PerMonitorV2 DPI manifest。
+- Windows 资源：exe 使用 `windows_subsystem = "windows"`（不弹控制台），嵌入多尺寸 `assets/Icon.ico`（16/20/24/32/40/48/64/128/256，图标组 ID 1，资源管理器、任务栏、托盘共用）、版本信息 `1.0.0`（随 `Cargo.toml` 版本）和 PerMonitorV2 DPI manifest。
 - 清晰度：Windows 下使用系统 `Microsoft YaHei UI` 字体，关闭 ClearType 子像素渲染并统一为灰度抗锯齿（`TextRenderingMode::Grayscale`），避免暗色主题与 125%/150% 缩放下出现彩边、锯齿；SVG 图标按 2x 超采样绘制。
 - 验收在 Windows 宿主机运行 `Release/aitranslator.exe`；WSL 内只做交叉编译、clippy/单测和临时调试。不要保留或交付 Linux 版的 `target/debug/aitranslator`，收尾时清理 Linux 构建产物，只保留 Windows 目标产物。
 
@@ -90,7 +90,7 @@ Windows 10/11 x64 桌面端本地 / OpenAI 兼容接口的大语言模型批量�
 - **翻译管线**：原始数据 → 清理（只做一次，存「清理后的数据」）→ 批量合并翻译（FirstMult）→ 未命中/失败转逐句（FirstSingle）→ 规则校验 → 失败项重试（Retry）→ 落盘「翻译成功 / 翻译失败」→ 合并输出（有失败项先弹确认）。同一时刻只跑一个任务，其余排队 `WaitTranslate`。
 - **通讯器**：OpenAI 兼容 HTTP（POST 到填写的地址，Bearer；`ExpendedParams` 是合并进请求体顶层的 JSON 片段；超时 10 分钟；失败重试 3 次、间隔 1 秒；速度 = `usage.completion_tokens / 耗时`）；内置 LLama（GGUF、GPU 层数、上下文长度、FlashAttention、对话格式、加载进度）。
 - **规则脚本**：清理规则、结果校验、对话格式三处旧版是 Roslyn `.csx`，Rust 进程不能直接跑，按 §1.5 决策处理。
-- **Windows 绑定**：explorer 打开文件/目录、`shutdown.exe` 自动关机、托盘、GitHub Releases 更新检查（`jxq1997216/AITranslator`，UA `Tauri-fetch`）。
+- **Windows 绑定**：explorer 打开文件/目录、`shutdown.exe` 自动关机、托盘、GitHub Releases 更新检查（`Kun-ov0/AITranslator_Rust`，UA `Tauri-fetch`）。
 
 ### 1.5 已定决策（不要重新讨论）
 
@@ -220,7 +220,7 @@ Windows 10/11 x64 桌面端本地 / OpenAI 兼容接口的大语言模型批量�
 
 ```
 ┌──────────────────────────────────────────────┐
-│   AI Translator  v2.2.3                      │ 30  标题栏（可拖拽）
+│   AI Translator  v1.0.0                      │ 30  标题栏（可拖拽）
 ├──────┬───────────────────────────────────────┤
 │      │ 未完成              ▶  ‖  ＋新建 ▾     │ 48  区块头：标题 + 当前视图动作
 │  ·   │───────────────────────────────────────│
@@ -305,7 +305,7 @@ Windows 10/11 x64 桌面端本地 / OpenAI 兼容接口的大语言模型批量�
 
 要求：
 1. 结构：标题栏 30；下一行 = 左侧栏 50 + 右列（区块头 48 + 内容区）。底部模型条宽 400，横跨整个窗口底部（覆盖侧栏底部 24px），绝对定位贴底；内容区底部预留 24px，列表不被收起状态的模型条遮住。模型条在 P10 实现，这里先放 24px 空条占位。
-2. 标题栏：整条可拖拽移动窗口（start_window_move），按钮区不触发拖拽。中间：品牌 "AI Translator"（14 semibold）+ 版本 "v2.2.3"（11 muted）+ 可选 "Beta"（11 muted）。右侧 4 个 24×24 图标按钮，间距 2，右边距 4：检查更新 arrow-down-to-line｜软件声明 info｜最小化 minus｜关闭 x。hover：图标变 text 色 + 8% 白底；关闭按钮 hover 用 danger。均带中文 tooltip（检查更新 / 软件声明 / 最小化 / 关闭）。
+2. 标题栏：整条可拖拽移动窗口（start_window_move），按钮区不触发拖拽。中间：品牌 "AI Translator"（14 semibold）+ 版本 "v1.0.0"（11 muted）+ 可选 "Beta"（11 muted）。右侧 4 个 24×24 图标按钮，间距 2，右边距 4：检查更新 arrow-down-to-line｜软件声明 info｜最小化 minus｜关闭 x。hover：图标变 text 色 + 8% 白底；关闭按钮 hover 用 danger。均带中文 tooltip（检查更新 / 软件声明 / 最小化 / 关闭）。
 3. 侧栏：宽 50，底色 chrome，右侧 1px border。6 项自上而下各 50×50、图标 18：未完成 list-todo｜已完成 circle-check｜手动翻译 languages｜设置 settings｜模板 braces｜日志 scroll-text。选中态 = 本项圆角 4 的 accent-soft 底 + accent 图标（不要左侧竖条、不要下划线）；hover = 8% 白底；tooltip 为对应中文名。
 4. 区块头：高 48，左内边距 12，标题 15 semibold；右侧动作插槽右内边距 8；底部 1px border。标题依次：未完成 / 已完成 / 手动翻译 / 日志 / 设置 / 模板。
 5. 切换：AppState 里 ActiveView 枚举，默认 未完成；点击与 Ctrl+1…Ctrl+6 切换；切换不改变窗口尺寸与区块头高度。
@@ -603,7 +603,7 @@ Windows 10/11 x64 桌面端本地 / OpenAI 兼容接口的大语言模型批量�
 2. 模板目录 1 秒轮询：模板配置、模板目录、提示词/名词替换/清理规则/校验规则、对话格式、加载器预设增删后自动刷新，保留同名选中项；选中项消失回退第一项。
 3. 首次启动同意声明：Config.json AgreedStatement=false 时启动后弹软件声明，拒绝退出，同意写回。
 4. 检查更新：沿用 P11 的请求与版本比较逻辑。
-5. Windows 发布构建（Windows 下的 WSL 环境，交叉编译 `x86_64-pc-windows-gnu`，不产出/不交付 Linux 版）：release 不弹控制台；嵌入多尺寸 Icon.ico（16/20/24/32/40/48/64/128/256，图标组 ID 1）与版本信息（FileVersion 2.2.3），保留 PerMonitorV2 DPI manifest；Windows 下字体统一灰度抗锯齿；把 `target/x86_64-pc-windows-gnu/release/aitranslator.exe` 复制到 `Release/aitranslator.exe`，assets 目录随 exe 同目录分发；README 写清 WSL 构建命令、数据目录位置、与旧版差异（自定义 .csx 规则不支持）。
+5. Windows 发布构建（Windows 下的 WSL 环境，交叉编译 `x86_64-pc-windows-gnu`，不产出/不交付 Linux 版）：release 不弹控制台；嵌入多尺寸 Icon.ico（16/20/24/32/40/48/64/128/256，图标组 ID 1）与版本信息（FileVersion 1.0.0，随 `Cargo.toml` 版本），保留 PerMonitorV2 DPI manifest；Windows 下字体统一灰度抗锯齿；把 `target/x86_64-pc-windows-gnu/release/aitranslator.exe` 复制到 `Release/aitranslator.exe`，assets 目录随 exe 同目录分发；README 写清 WSL 构建命令、数据目录位置、与旧版差异（自定义 .csx 规则不支持）。
 6. 终验清单（逐条核对并修）：
    - 截图核对 6 个视图 + 10 个对话框：400×600 不满不溢，长中文不截断，省略号只出现在文件名上。
    - 尺寸：30/50/48/24/52/4/340 与 §3 一致；100% / 125% / 150% 缩放无错位。

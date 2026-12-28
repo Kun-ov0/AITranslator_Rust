@@ -1,6 +1,6 @@
 [package]
 name = "aitranslator"
-version = "2.2.3"
+version = "1.0.0"
 edition = "2024"
 description = "AITranslator — local / OpenAI-compatible batch translation tool (Rust + GPUI port)"
 

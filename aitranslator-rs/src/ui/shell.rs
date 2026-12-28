@@ -12,7 +12,7 @@ use crate::theme::*;
 use crate::ui::widgets::icon_btn;
 use gpui_kit::assets::IconName;
 
-const VERSION: &str = "v2.2.3";
+const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 
 pub fn render_shell(
     root: &mut AppRoot,

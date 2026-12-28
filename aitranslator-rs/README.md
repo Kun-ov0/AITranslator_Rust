@@ -15,7 +15,7 @@ cargo build --release
 # 产物：target\release\aitranslator.exe
 ```
 
-`build.rs` 在目标平台为 Windows 时通过 `winresource`（调用 MinGW `windres` 或 MSVC 资源工具）嵌入 `assets/Icon.ico`（16/20/24/32/40/48/64/128/256 多尺寸，图标组 ID 1，资源管理器/任务栏/托盘共用）、PerMonitorV2 DPI manifest 与版本信息（FileVersion / ProductVersion `2.2.3`、ProductName `AITranslator`）。Windows 暗色界面统一使用 `TextRenderingMode::Grayscale` 抗锯齿，避免 125%/150% 缩放下 ClearType 产生彩边和锯齿。
+`build.rs` 在目标平台为 Windows 时通过 `winresource`（调用 MinGW `windres` 或 MSVC 资源工具）嵌入 `assets/Icon.ico`（16/20/24/32/40/48/64/128/256 多尺寸，图标组 ID 1，资源管理器/任务栏/托盘共用）、PerMonitorV2 DPI manifest 与版本信息（FileVersion / ProductVersion `1.0.0`（从 `Cargo.toml` 读取）、ProductName `AITranslator`）。Windows 暗色界面统一使用 `TextRenderingMode::Grayscale` 抗锯齿，避免 125%/150% 缩放下 ClearType 产生彩边和锯齿。
 
 ### 在 WSL 中交叉构建 Windows exe
 
@@ -98,7 +98,7 @@ Linux 上直接运行需要 X11 相关系统库（`libxcb1-dev`、`libxcb-xkb-de
 - 通讯器：OpenAI 兼容 HTTP（ExpendedParams 合并、重试与超时、Tokens/s 速度统计）；内置加载器预设管理（新建 / 重命名 / 删除 / 保存 / 设为默认）。
 - 清理规则、结果校验、对话格式（ChatML / Gemma2）为 Rust 内置实现，语义对齐旧版脚本；启动后 1 秒轮询模板与加载器目录并自动刷新。
 - 托盘：最小化隐藏到托盘、双击托盘恢复、右键「退出」；标题栏 × 直接退出并清理托盘。
-- 检查更新：GitHub Releases `jxq1997216/AITranslator` 最新版本比较与更新日志展示。
+- 检查更新：GitHub Releases `Kun-ov0/AITranslator_Rust` 最新版本比较与更新日志展示。
 - 列表虚拟化：未完成 / 已完成任务列表与日志列表按视口渲染。
 - 数据兼容：可读取旧版 `Config.json`、`翻译数据/*/配置文件.json`、`模板/`、`加载器/`；写入保持 PascalCase 字段与整数枚举，2 空格缩进 UTF-8 无 BOM。
 
