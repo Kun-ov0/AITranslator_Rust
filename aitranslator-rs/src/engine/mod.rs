@@ -6,6 +6,7 @@ pub mod line_break;
 pub mod persist;
 pub mod prompt;
 pub mod rules;
+pub mod thinking;
 pub mod runner;
 pub mod translate_data;
 

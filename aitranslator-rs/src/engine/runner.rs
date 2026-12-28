@@ -3,8 +3,8 @@
 //! 运行在独立线程中，通过 `EngineEvent` 回调把日志、状态、进度、速度送回 UI 线程。
 
 use std::collections::VecDeque;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
 
 use crate::core::config::{
     CommunicatorConfig, ConfigSaveSet, ExampleDialogue, TaskState, TemplateConfigData,
@@ -175,10 +175,13 @@ enum TryKind {
     Retry,
 }
 
+type EmitFn<'a> = &'a (dyn Fn(EngineEvent) + Send + Sync);
+
+#[derive(Clone)]
 struct Env<'a> {
     cfg: &'a RunConfig,
     comm: Arc<dyn Communicator>,
-    emit: &'a dyn Fn(EngineEvent),
+    emit: EmitFn<'a>,
     cancel: CancelFlag,
     example: Vec<ExampleDialogue>,
     verify: VerifyRule,
@@ -347,7 +350,7 @@ pub fn spawn(
         .expect("无法创建翻译线程")
 }
 
-fn run(cfg: RunConfig, cancel: CancelFlag, emit: &dyn Fn(EngineEvent)) -> Outcome {
+fn run(cfg: RunConfig, cancel: CancelFlag, emit: EmitFn<'_>) -> Outcome {
     // 1. 读取提示词 / 校验规则 / 替换词 / 翻译数据（旧版 TranslatorBase 构造函数的校验）
     let prompt_name = match cfg
         .template
@@ -507,7 +510,24 @@ fn run(cfg: RunConfig, cancel: CancelFlag, emit: &dyn Fn(EngineEvent)) -> Outcom
         history,
     };
 
-    if let Err(e) = translate_pass(&mut env, &mut data, &replaces) {
+    // 并发线程数：默认取自设置；DeepSeek / TokenHub 参考项目做法限制在 4 线程以内，
+    // 避免过高并发同时制造大量冷前缀请求、削弱 Prompt Cache 命中率。
+    let requested_workers = cfg.set.worker_count();
+    let mut workers = requested_workers;
+    let model_l = cfg.communicator.model.to_lowercase();
+    let base_l = cfg.communicator.server_url.to_lowercase();
+    let prompt_cache_vendor = model_l.contains("deepseek")
+        || base_l.contains("deepseek")
+        || base_l.contains("tokenhub.tencentmaas.com");
+    if prompt_cache_vendor && workers > 4 {
+        workers = 4;
+        env.log_ts(format!(
+            "Prompt缓存优化：并发 {requested_workers} → {workers}，减少冷前缀同时构建"
+        ));
+    }
+    env.log_ts(format!("并发翻译：{workers} 线程"));
+
+    if let Err(e) = translate_pass(&mut env, &mut data, &replaces, workers) {
         return match e {
             TranslateError::Cancelled => user_paused(emit),
             TranslateError::Known(msg) => paused(emit, &msg, false),
@@ -538,10 +558,14 @@ fn run(cfg: RunConfig, cancel: CancelFlag, emit: &dyn Fn(EngineEvent)) -> Outcom
             env.log_ts("翻译完成，但存在翻译失败的文件，请手动翻译后合并");
             return Outcome::NeedMerge;
         }
-        env.log_ts(format!("开始第{}次重翻失败部分", i + 1));
+        let retry_workers = workers.min(2);
+        env.log_ts(format!(
+            "开始第{}次重翻失败部分（低并发 {retry_workers} 线程）",
+            i + 1
+        ));
         data.clear_failed();
         data.get_untranslated();
-        if let Err(e) = translate_pass(&mut env, &mut data, &replaces) {
+        if let Err(e) = translate_pass(&mut env, &mut data, &replaces, retry_workers) {
             return match e {
                 TranslateError::Cancelled => user_paused(emit),
                 TranslateError::Known(msg) => paused(emit, &msg, false),
@@ -554,7 +578,7 @@ fn run(cfg: RunConfig, cancel: CancelFlag, emit: &dyn Fn(EngineEvent)) -> Outcom
     }
 }
 
-fn paused(emit: &dyn Fn(EngineEvent), message: &str, user_cancelled: bool) -> Outcome {
+fn paused(emit: EmitFn<'_>, message: &str, user_cancelled: bool) -> Outcome {
     emit(EngineEvent::Log(format!(
         "[{}]{} 翻译暂停",
         now_stamp(),
@@ -566,7 +590,7 @@ fn paused(emit: &dyn Fn(EngineEvent), message: &str, user_cancelled: bool) -> Ou
     }
 }
 
-fn user_paused(emit: &dyn Fn(EngineEvent)) -> Outcome {
+fn user_paused(emit: EmitFn<'_>) -> Outcome {
     paused(emit, "按下暂停按钮", true)
 }
 
@@ -609,18 +633,160 @@ fn calculate_progress(env: &Env, data: &AnyData) {
     env.emit(EngineEvent::Progress(data.progress()));
 }
 
+// ───────────────────────────── 并发调度 ─────────────────────────────
+
+/// 用 `workers` 个线程并发处理任务；结果通过 channel 回到调用线程，
+/// 由 `on_result` 在调用线程里串行写入翻译数据并保存，避免多线程同时改文件。
+fn run_parallel<'a, T, R, W, C>(
+    tasks: Vec<T>,
+    workers: usize,
+    cancel: &CancelFlag,
+    base_env: &Env<'a>,
+    work: W,
+    mut on_result: C,
+) -> Result<(), TranslateError>
+where
+    T: Send + Sync,
+    R: Send,
+    W: Fn(usize, &T, &mut Env<'a>) -> Result<R, TranslateError> + Sync,
+    C: FnMut(usize, R) -> Result<(), TranslateError>,
+{
+    if tasks.is_empty() {
+        return Ok(());
+    }
+    // 单任务或单线程时不必创建线程池；顺序执行时保留滚动历史。
+    if workers <= 1 || tasks.len() <= 1 {
+        let mut local = base_env.clone();
+        for (idx, task) in tasks.iter().enumerate() {
+            if cancel.is_cancelled() {
+                return Err(TranslateError::Cancelled);
+            }
+            let result = work(idx, task, &mut local)?;
+            on_result(idx, result)?;
+        }
+        return Ok(());
+    }
+
+    let n_workers = workers.min(tasks.len());
+    let (tx, rx) = mpsc::channel::<(usize, Result<R, TranslateError>)>();
+    let next = AtomicUsize::new(0);
+    let abort = AtomicBool::new(false);
+    let mut first_err: Option<TranslateError> = None;
+
+    std::thread::scope(|scope| {
+        for _ in 0..n_workers {
+            let tx = tx.clone();
+            let tasks_ref = &tasks;
+            let work_ref = &work;
+            let next_ref = &next;
+            let abort_ref = &abort;
+            scope.spawn(move || {
+                let mut local = base_env.clone();
+                loop {
+                    if cancel.is_cancelled() || abort_ref.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let idx = next_ref.fetch_add(1, Ordering::SeqCst);
+                    if idx >= tasks_ref.len() {
+                        break;
+                    }
+                    let result = work_ref(idx, &tasks_ref[idx], &mut local);
+                    let cancelled = matches!(result, Err(TranslateError::Cancelled));
+                    if tx.send((idx, result)).is_err() {
+                        break;
+                    }
+                    if cancelled {
+                        break;
+                    }
+                }
+            });
+        }
+        drop(tx);
+        while let Ok((idx, result)) = rx.recv() {
+            if first_err.is_some() {
+                continue;
+            }
+            match result {
+                Ok(value) => {
+                    if let Err(e) = on_result(idx, value) {
+                        first_err = Some(e);
+                        abort.store(true, Ordering::SeqCst);
+                    }
+                }
+                Err(e) => {
+                    first_err = Some(e);
+                    abort.store(true, Ordering::SeqCst);
+                }
+            }
+        }
+    });
+
+    if let Some(e) = first_err {
+        Err(e)
+    } else if cancel.is_cancelled() {
+        Err(TranslateError::Cancelled)
+    } else {
+        Ok(())
+    }
+}
+
 // ───────────────────────────── 四个翻译器 ─────────────────────────────
+
+#[derive(Clone)]
+struct BatchTask<K> {
+    keys: Vec<K>,
+    values: Vec<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StoreKind {
+    Kv,
+    Tpp,
+}
+
+fn build_batch_tasks<K: Clone>(
+    items: &[(K, String)],
+    replaces: &[(String, String)],
+    max_len: usize,
+    inclusive: bool,
+) -> Vec<BatchTask<K>> {
+    let mut tasks = Vec::new();
+    let mut keys: Vec<K> = Vec::new();
+    let mut values: Vec<String> = Vec::new();
+    let mut length = 0usize;
+
+    for (idx, (key, raw_value)) in items.iter().enumerate() {
+        let value = apply_replaces(raw_value, replaces);
+        keys.push(key.clone());
+        length += value.encode_utf16().count();
+        values.push(value);
+        let hit = if inclusive {
+            length >= max_len
+        } else {
+            length > max_len
+        };
+        if hit || idx + 1 == items.len() {
+            tasks.push(BatchTask {
+                keys: std::mem::take(&mut keys),
+                values: std::mem::take(&mut values),
+            });
+            length = 0;
+        }
+    }
+    tasks
+}
 
 fn translate_pass(
     env: &mut Env,
     data: &mut AnyData,
     replaces: &[(String, String)],
+    workers: usize,
 ) -> Result<(), TranslateError> {
     match data {
-        AnyData::Kv(_) => kv_pass(env, data, replaces),
-        AnyData::Tpp(_) => tpp_pass(env, data, replaces),
-        AnyData::Srt(_) => srt_pass(env, data, replaces),
-        AnyData::Txt(_) => txt_pass(env, data, replaces),
+        AnyData::Kv(_) => kv_or_tpp_pass(env, data, replaces, StoreKind::Kv, workers),
+        AnyData::Tpp(_) => kv_or_tpp_pass(env, data, replaces, StoreKind::Tpp, workers),
+        AnyData::Srt(_) => srt_pass(env, data, replaces, workers),
+        AnyData::Txt(_) => txt_pass(env, data, replaces, workers),
     }
 }
 
@@ -668,304 +834,191 @@ fn verify_with_retry(
     Ok(Verified::Ok(translated))
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum StoreKind {
-    Kv,
-    Tpp,
-}
-
-/// 写入成功 / 失败表并更新进度；`log_source` 是写日志时展示的原文。
-fn store_result(
-    env: &Env,
-    data: &mut AnyData,
-    store_kind: StoreKind,
-    key: &str,
-    log_source: &str,
+struct BatchOutcome {
+    key: String,
+    source: String,
+    log_source: String,
     verified: Verified,
+}
+
+fn process_batch_task(
+    env: &mut Env,
+    task: &BatchTask<String>,
+    kind: StoreKind,
+) -> Result<Vec<BatchOutcome>, TranslateError> {
+    let results: Option<Vec<String>> = if task.values.len() == 1 {
+        Some(vec![env.translate_single(&task.values[0], true, false)?])
+    } else {
+        env.translate_mult(&task.values, true)?
+    };
+    let mut outcomes = Vec::with_capacity(task.values.len());
+    match results {
+        None => {
+            env.log_ts("批量翻译换行数量不匹配，改为逐条翻译。");
+            for i in 0..task.values.len() {
+                let single = env.translate_single(&task.values[i], true, false)?;
+                let verified = verify_with_retry(env, &task.values[i], single)?;
+                outcomes.push(BatchOutcome {
+                    key: task.keys[i].clone(),
+                    source: task.values[i].clone(),
+                    log_source: task.values[i].clone(),
+                    verified,
+                });
+            }
+        }
+        Some(list) => {
+            for i in 0..task.values.len() {
+                let verified = verify_with_retry(env, &task.values[i], list[i].clone())?;
+                let log_source = if kind == StoreKind::Kv {
+                    task.keys[i].clone()
+                } else {
+                    task.values[i].clone()
+                };
+                outcomes.push(BatchOutcome {
+                    key: task.keys[i].clone(),
+                    source: task.values[i].clone(),
+                    log_source,
+                    verified,
+                });
+            }
+        }
+    }
+    Ok(outcomes)
+}
+
+fn save_store(
+    env: &Env,
+    data: &AnyData,
+    kind: StoreKind,
+    success: bool,
+) -> Result<(), TranslateError> {
+    let label = if success { "翻译成功" } else { "翻译失败" };
+    save_with_retry(env, label, || match (data, kind) {
+        (AnyData::Kv(kv), StoreKind::Kv) => {
+            if success {
+                kv.save_successful()
+            } else {
+                kv.save_failed()
+            }
+        }
+        (AnyData::Tpp(tpp), StoreKind::Tpp) => {
+            if success {
+                tpp.save_successful()
+            } else {
+                tpp.save_failed()
+            }
+        }
+        _ => Ok(()),
+    })
+}
+
+fn commit_batch(
+    env: &mut Env,
+    data: &mut AnyData,
+    kind: StoreKind,
+    outcomes: Vec<BatchOutcome>,
 ) {
-    match (&mut *data, verified) {
-        (AnyData::Kv(kv), Verified::Ok(text)) if store_kind == StoreKind::Kv => {
-            kv.successful.insert(key.to_string(), text.clone());
-            if let Err(e) = save_with_retry(env, "翻译成功", || kv.save_successful()) {
-                env.log_ts(e.message());
+    let mut changed_success = false;
+    let mut changed_failed = false;
+    for outcome in outcomes {
+        match outcome.verified {
+            Verified::Ok(text) => {
+                match (&mut *data, kind) {
+                    (AnyData::Kv(kv), StoreKind::Kv) => {
+                        kv.successful.insert(outcome.key.clone(), text.clone());
+                    }
+                    (AnyData::Tpp(tpp), StoreKind::Tpp) => {
+                        tpp.successful.insert(outcome.key.clone(), text.clone());
+                    }
+                    _ => {}
+                }
+                env.add_history(&outcome.source, &text);
+                env.log_pair(&outcome.log_source, &text);
+                changed_success = true;
             }
-            env.log_pair(log_source, &text);
-        }
-        (AnyData::Kv(kv), Verified::Failed(text)) if store_kind == StoreKind::Kv => {
-            kv.failed.insert(key.to_string(), text);
-            if let Err(e) = save_with_retry(env, "翻译失败", || kv.save_failed()) {
-                env.log_ts(e.message());
+            Verified::Failed(text) => {
+                match (&mut *data, kind) {
+                    (AnyData::Kv(kv), StoreKind::Kv) => {
+                        kv.failed.insert(outcome.key.clone(), text);
+                    }
+                    (AnyData::Tpp(tpp), StoreKind::Tpp) => {
+                        tpp.failed.insert(outcome.key.clone(), text);
+                    }
+                    _ => {}
+                }
+                changed_failed = true;
             }
         }
-        (AnyData::Tpp(tpp), Verified::Ok(text)) if store_kind == StoreKind::Tpp => {
-            tpp.successful.insert(key.to_string(), text.clone());
-            if let Err(e) = save_with_retry(env, "翻译成功", || tpp.save_successful()) {
-                env.log_ts(e.message());
-            }
-            env.log_pair(log_source, &text);
-        }
-        (AnyData::Tpp(tpp), Verified::Failed(text)) if store_kind == StoreKind::Tpp => {
-            tpp.failed.insert(key.to_string(), text);
-            if let Err(e) = save_with_retry(env, "翻译失败", || tpp.save_failed()) {
-                env.log_ts(e.message());
-            }
-        }
-        _ => return,
+        calculate_progress(env, data);
     }
-    calculate_progress(env, data);
-}
-
-fn kv_pass(
-    env: &mut Env,
-    data: &mut AnyData,
-    replaces: &[(String, String)],
-) -> Result<(), TranslateError> {
-    const MAX_LEN: usize = 100;
-    let items: Vec<(String, String)> = match data {
-        AnyData::Kv(kv) => kv
-            .untranslated
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect(),
-        _ => return Ok(()),
-    };
-    let mut length = 0usize;
-    let mut merge_keys: Vec<String> = Vec::new();
-    let mut merge_values: Vec<String> = Vec::new();
-
-    for (idx, (key, raw_value)) in items.iter().enumerate() {
-        let value = apply_replaces(raw_value, replaces);
-        merge_keys.push(key.clone());
-        length += value.encode_utf16().count();
-        merge_values.push(value);
-        if length >= MAX_LEN || idx + 1 == items.len() {
-            let results: Option<Vec<String>> = if merge_values.len() == 1 {
-                Some(vec![env.translate_single(&merge_values[0], true, false)?])
-            } else {
-                env.translate_mult(&merge_values, true)?
-            };
-            match results {
-                None => {
-                    env.log_ts("批量翻译换行数量不匹配，改为逐条翻译。");
-                    for i in 0..merge_values.len() {
-                        let single = env.translate_single(&merge_values[i], true, false)?;
-                        let verified = verify_with_retry(env, &merge_values[i], single)?;
-                        store_result(
-                            env,
-                            data,
-                            StoreKind::Kv,
-                            &merge_keys[i],
-                            &merge_values[i],
-                            verified,
-                        );
-                    }
-                }
-                Some(list) => {
-                    for i in 0..merge_values.len() {
-                        let verified = verify_with_retry(env, &merge_values[i], list[i].clone())?;
-                        store_result(
-                            env,
-                            data,
-                            StoreKind::Kv,
-                            &merge_keys[i],
-                            &merge_keys[i],
-                            verified,
-                        );
-                    }
-                }
-            }
-            merge_keys.clear();
-            merge_values.clear();
-            length = 0;
-        }
-    }
-    Ok(())
-}
-
-fn tpp_pass(
-    env: &mut Env,
-    data: &mut AnyData,
-    replaces: &[(String, String)],
-) -> Result<(), TranslateError> {
-    const MAX_LEN: usize = 100;
-    let items: Vec<(String, String)> = match data {
-        AnyData::Tpp(tpp) => tpp
-            .untranslated
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect(),
-        _ => return Ok(()),
-    };
-    let mut length = 0usize;
-    let mut merge_keys: Vec<String> = Vec::new();
-    let mut merge_values: Vec<String> = Vec::new();
-
-    for (idx, (key, raw_value)) in items.iter().enumerate() {
-        let value = apply_replaces(raw_value, replaces);
-        merge_keys.push(key.clone());
-        length += value.encode_utf16().count();
-        merge_values.push(value);
-        if length >= MAX_LEN || idx + 1 == items.len() {
-            let results: Option<Vec<String>> = if merge_values.len() == 1 {
-                Some(vec![env.translate_single(&merge_values[0], true, false)?])
-            } else {
-                env.translate_mult(&merge_values, true)?
-            };
-            match results {
-                None => {
-                    env.log_ts("批量翻译换行数量不匹配，改为逐条翻译。");
-                    for i in 0..merge_values.len() {
-                        let single = env.translate_single(&merge_values[i], true, false)?;
-                        let verified = verify_with_retry(env, &merge_values[i], single)?;
-                        store_result(
-                            env,
-                            data,
-                            StoreKind::Tpp,
-                            &merge_keys[i],
-                            &merge_values[i],
-                            verified,
-                        );
-                    }
-                }
-                Some(list) => {
-                    for i in 0..merge_values.len() {
-                        let verified = verify_with_retry(env, &merge_values[i], list[i].clone())?;
-                        store_result(
-                            env,
-                            data,
-                            StoreKind::Tpp,
-                            &merge_keys[i],
-                            &merge_values[i],
-                            verified,
-                        );
-                    }
-                }
-            }
-            merge_keys.clear();
-            merge_values.clear();
-            length = 0;
-        }
-    }
-    Ok(())
-}
-
-fn srt_pass(
-    env: &mut Env,
-    data: &mut AnyData,
-    replaces: &[(String, String)],
-) -> Result<(), TranslateError> {
-    let items: Vec<(i32, SrtItem)> = match data {
-        AnyData::Srt(srt) => srt
-            .untranslated
-            .iter()
-            .map(|(k, v)| (*k, v.clone()))
-            .collect(),
-        _ => return Ok(()),
-    };
-    for (key, value) in items {
-        let source = apply_replaces(&value.text, replaces);
-        let mut result = env.translate_no_reset(&source, true, TryKind::Single)?;
-        let mut failure: Option<String> = None;
-        if let Err(error) = env.verify.verify(&source, &result) {
-            env.log_pair(&source, &result);
-            env.log_ts(format!("{error}，正在尝试重新翻译..."));
-            result = env.translate_no_reset(&source, true, TryKind::Retry)?;
-            if let Err(error2) = env.verify.verify(&source, &result) {
-                env.log_pair(&source, &result);
-                env.log_ts(format!("{error2},重试翻译仍未达标，记录到错误列表。"));
-                failure = Some(result.clone());
-            }
-        }
-        let AnyData::Srt(srt) = data else {
-            return Ok(());
-        };
-        if failure.is_some() {
-            let mut failed = value.clone();
-            failed.text = result.clone();
-            srt.failed.insert(key, failed);
-            if let Err(e) = save_with_retry(env, "翻译失败", || srt.save_failed()) {
-                env.log_ts(e.message());
-            }
-            calculate_progress(env, data);
-            continue;
-        }
-        let mut translated = value.clone();
-        translated.text = result.clone();
-        srt.successful.insert(key, translated);
-        if let Err(e) = save_with_retry(env, "翻译成功", || srt.save_successful()) {
+    if changed_success {
+        if let Err(e) = save_store(env, data, kind, true) {
             env.log_ts(e.message());
         }
-        env.add_history(&source, &result);
-        calculate_progress(env, data);
-        env.log_pair(&source, &result);
     }
-    Ok(())
+    if changed_failed {
+        if let Err(e) = save_store(env, data, kind, false) {
+            env.log_ts(e.message());
+        }
+    }
 }
 
-fn txt_pass(
+fn kv_or_tpp_pass(
     env: &mut Env,
     data: &mut AnyData,
     replaces: &[(String, String)],
+    kind: StoreKind,
+    workers: usize,
 ) -> Result<(), TranslateError> {
-    const MAX_LEN: usize = 200;
-    let items: Vec<(i64, String)> = match data {
-        AnyData::Txt(txt) => txt
+    const MAX_LEN: usize = 100;
+    let items: Vec<(String, String)> = match (&*data, kind) {
+        (AnyData::Kv(kv), StoreKind::Kv) => kv
             .untranslated
             .iter()
-            .map(|(k, v)| (*k, v.clone()))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
+        (AnyData::Tpp(tpp), StoreKind::Tpp) => tpp
+            .untranslated
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
             .collect(),
         _ => return Ok(()),
     };
-    let mut length = 0usize;
-    let mut merge_keys: Vec<i64> = Vec::new();
-    let mut merge_values: Vec<String> = Vec::new();
-
-    for (idx, (key, raw_value)) in items.iter().enumerate() {
-        let value = apply_replaces(raw_value, replaces);
-        merge_keys.push(*key);
-        length += value.encode_utf16().count();
-        merge_values.push(value);
-        if length > MAX_LEN || idx + 1 == items.len() {
-            let results: Vec<String> = if merge_values.len() == 1 {
-                vec![env.translate_no_reset(&merge_values[0], true, TryKind::Single)?]
-            } else {
-                let source_data = merge_values.join("\n");
-                let result_mult = env.translate_no_reset(&source_data, true, TryKind::Mult)?;
-                result_mult.split('\n').map(|s| s.to_string()).collect()
-            };
-            if results.len() != merge_values.len() {
-                env.log_ts("批量翻译换行数量不匹配，改为逐条翻译。");
-                for i in 0..merge_values.len() {
-                    let single = env.translate_no_reset(&merge_values[i], true, TryKind::Single)?;
-                    txt_verify_and_store(env, data, merge_keys[i], &merge_values[i], single)?;
-                }
-            } else {
-                for i in 0..merge_values.len() {
-                    txt_verify_and_store(
-                        env,
-                        data,
-                        merge_keys[i],
-                        &merge_values[i],
-                        results[i].clone(),
-                    )?;
-                }
-            }
-            merge_keys.clear();
-            merge_values.clear();
-            length = 0;
-        }
-    }
-    Ok(())
+    let tasks = build_batch_tasks(&items, replaces, MAX_LEN, true);
+    let base = env.clone();
+    let cancel = env.cancel.clone();
+    run_parallel(
+        tasks,
+        workers,
+        &cancel,
+        &base,
+        |_idx, task, local| process_batch_task(local, task, kind),
+        |_idx, outcomes| {
+            commit_batch(env, data, kind, outcomes);
+            Ok(())
+        },
+    )
 }
 
-/// Txt 单条：校验失败时用 Retry 参数重译一次；通过写成功表并加入历史，否则写失败表。
-fn txt_verify_and_store(
-    env: &mut Env,
-    data: &mut AnyData,
-    key: i64,
-    source: &str,
-    mut result: String,
-) -> Result<(), TranslateError> {
+// ───────────────────────────── SRT ─────────────────────────────
+
+struct SrtTask {
+    key: i32,
+    value: SrtItem,
+    source: String,
+}
+
+struct SrtOutcome {
+    key: i32,
+    value: SrtItem,
+    source: String,
+    result: String,
+    failed: bool,
+}
+
+fn process_srt_task(env: &mut Env, task: &SrtTask) -> Result<SrtOutcome, TranslateError> {
+    let source = &task.source;
+    let mut result = env.translate_no_reset(source, true, TryKind::Single)?;
     let mut failed = false;
     if let Err(error) = env.verify.verify(source, &result) {
         env.log_pair(source, &result);
@@ -977,23 +1030,283 @@ fn txt_verify_and_store(
             failed = true;
         }
     }
-    let AnyData::Txt(txt) = data else {
-        return Ok(());
+    if !failed {
+        env.add_history(source, &result);
+    }
+    Ok(SrtOutcome {
+        key: task.key,
+        value: task.value.clone(),
+        source: source.clone(),
+        result,
+        failed,
+    })
+}
+
+fn srt_pass(
+    env: &mut Env,
+    data: &mut AnyData,
+    replaces: &[(String, String)],
+    workers: usize,
+) -> Result<(), TranslateError> {
+    let items: Vec<SrtTask> = match data {
+        AnyData::Srt(srt) => srt
+            .untranslated
+            .iter()
+            .map(|(k, v)| SrtTask {
+                key: *k,
+                value: v.clone(),
+                source: apply_replaces(&v.text, replaces),
+            })
+            .collect(),
+        _ => return Ok(()),
     };
-    if failed {
-        txt.failed.insert(key, result);
-        if let Err(e) = save_with_retry(env, "翻译失败", || txt.save_failed()) {
-            env.log_ts(e.message());
+    let base = env.clone();
+    let cancel = env.cancel.clone();
+    run_parallel(
+        items,
+        workers,
+        &cancel,
+        &base,
+        |_idx, task, local| process_srt_task(local, task),
+        |_idx, outcome| {
+            let AnyData::Srt(srt) = data else {
+                return Ok(());
+            };
+            if outcome.failed {
+                let mut failed = outcome.value;
+                failed.text = outcome.result;
+                srt.failed.insert(outcome.key, failed);
+                if let Err(e) = save_with_retry(env, "翻译失败", || srt.save_failed()) {
+                    env.log_ts(e.message());
+                }
+            } else {
+                let mut translated = outcome.value;
+                translated.text = outcome.result.clone();
+                srt.successful.insert(outcome.key, translated);
+                if let Err(e) = save_with_retry(env, "翻译成功", || srt.save_successful()) {
+                    env.log_ts(e.message());
+                }
+                env.add_history(&outcome.source, &outcome.result);
+                env.log_pair(&outcome.source, &outcome.result);
+            }
+            env.emit(EngineEvent::Progress(srt.progress()));
+            Ok(())
+        },
+    )
+}
+
+// ───────────────────────────── TXT ─────────────────────────────
+
+struct TxtOutcome {
+    key: i64,
+    source: String,
+    result: String,
+    failed: bool,
+}
+
+fn txt_verify(
+    env: &mut Env,
+    key: i64,
+    source: &str,
+    mut result: String,
+) -> Result<TxtOutcome, TranslateError> {
+    let mut failed = false;
+    if let Err(error) = env.verify.verify(source, &result) {
+        env.log_pair(source, &result);
+        env.log_ts(format!("{error}，正在尝试重新翻译..."));
+        result = env.translate_no_reset(source, true, TryKind::Retry)?;
+        if let Err(error2) = env.verify.verify(source, &result) {
+            env.log_pair(source, &result);
+            env.log_ts(format!("{error2},重试翻译仍未达标，记录到错误列表。"));
+            failed = true;
         }
-        calculate_progress(env, data);
-        return Ok(());
     }
-    txt.successful.insert(key, result.clone());
-    if let Err(e) = save_with_retry(env, "翻译成功", || txt.save_successful()) {
-        env.log_ts(e.message());
+    if !failed {
+        env.add_history(source, &result);
     }
-    env.add_history(source, &result);
-    calculate_progress(env, data);
-    env.log_pair(source, &result);
-    Ok(())
+    Ok(TxtOutcome {
+        key,
+        source: source.to_string(),
+        result,
+        failed,
+    })
+}
+
+fn process_txt_task(
+    env: &mut Env,
+    task: &BatchTask<i64>,
+) -> Result<Vec<TxtOutcome>, TranslateError> {
+    let results: Vec<String> = if task.values.len() == 1 {
+        vec![env.translate_no_reset(&task.values[0], true, TryKind::Single)?]
+    } else {
+        let source_data = task.values.join("\n");
+        let result_mult = env.translate_no_reset(&source_data, true, TryKind::Mult)?;
+        result_mult.split('\n').map(|s| s.to_string()).collect()
+    };
+    let mut outcomes = Vec::with_capacity(task.values.len());
+    if results.len() != task.values.len() {
+        env.log_ts("批量翻译换行数量不匹配，改为逐条翻译。");
+        for i in 0..task.values.len() {
+            let single = env.translate_no_reset(&task.values[i], true, TryKind::Single)?;
+            outcomes.push(txt_verify(env, task.keys[i], &task.values[i], single)?);
+        }
+    } else {
+        for i in 0..task.values.len() {
+            outcomes.push(txt_verify(
+                env,
+                task.keys[i],
+                &task.values[i],
+                results[i].clone(),
+            )?);
+        }
+    }
+    Ok(outcomes)
+}
+
+fn txt_pass(
+    env: &mut Env,
+    data: &mut AnyData,
+    replaces: &[(String, String)],
+    workers: usize,
+) -> Result<(), TranslateError> {
+    const MAX_LEN: usize = 200;
+    let items: Vec<(i64, String)> = match data {
+        AnyData::Txt(txt) => txt
+            .untranslated
+            .iter()
+            .map(|(k, v)| (*k, v.clone()))
+            .collect(),
+        _ => return Ok(()),
+    };
+    let tasks = build_batch_tasks(&items, replaces, MAX_LEN, false);
+    let base = env.clone();
+    let cancel = env.cancel.clone();
+    run_parallel(
+        tasks,
+        workers,
+        &cancel,
+        &base,
+        |_idx, task, local| process_txt_task(local, task),
+        |_idx, outcomes| {
+            let mut changed_success = false;
+            let mut changed_failed = false;
+            for outcome in outcomes {
+                {
+                    let AnyData::Txt(txt) = &mut *data else {
+                        return Ok(());
+                    };
+                    if outcome.failed {
+                        txt.failed.insert(outcome.key, outcome.result.clone());
+                        changed_failed = true;
+                    } else {
+                        txt.successful.insert(outcome.key, outcome.result.clone());
+                        changed_success = true;
+                    }
+                }
+                if !outcome.failed {
+                    env.add_history(&outcome.source, &outcome.result);
+                    env.log_pair(&outcome.source, &outcome.result);
+                }
+                calculate_progress(env, data);
+            }
+            if changed_success {
+                if let Err(e) = save_with_retry(env, "翻译成功", || {
+                    let AnyData::Txt(txt) = &*data else {
+                        return Ok(());
+                    };
+                    txt.save_successful()
+                }) {
+                    env.log_ts(e.message());
+                }
+            }
+            if changed_failed {
+                if let Err(e) = save_with_retry(env, "翻译失败", || {
+                    let AnyData::Txt(txt) = &*data else {
+                        return Ok(());
+                    };
+                    txt.save_failed()
+                }) {
+                    env.log_ts(e.message());
+                }
+            }
+            Ok(())
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+    use std::time::Duration;
+
+    struct NoopComm;
+
+    impl Communicator for NoopComm {
+        fn translate(
+            &self,
+            _model_params: &TranslateParams,
+            _headers: &[ExampleDialogue],
+            _histories: &[ExampleDialogue],
+            _input_text: &str,
+            _cancelled: &dyn Fn() -> bool,
+        ) -> Result<(String, f64), TranslateError> {
+            Err(TranslateError::Known("unused".into()))
+        }
+    }
+
+    #[test]
+    fn run_parallel_uses_multiple_workers() {
+        let cfg = RunConfig {
+            dic_name: "test".into(),
+            file_name: "test".into(),
+            kind: TranslateDataType::Txt,
+            template_name: String::new(),
+            template: TemplateConfigData::default(),
+            template_dic_name: String::new(),
+            template_dic_dir: std::path::PathBuf::new(),
+            replaces: Vec::new(),
+            communicator: CommunicatorConfig::default(),
+            set: ConfigSaveSet::default(),
+        };
+        let emit = |_ev: EngineEvent| {};
+        let env = Env {
+            cfg: &cfg,
+            comm: Arc::new(NoopComm),
+            emit: &emit,
+            cancel: CancelFlag::new(),
+            example: Vec::new(),
+            verify: VerifyRule::None,
+            history: VecDeque::new(),
+        };
+        let active = AtomicUsize::new(0);
+        let max_active = AtomicUsize::new(0);
+        let mut collected = Vec::new();
+        run_parallel(
+            (0..8usize).collect::<Vec<_>>(),
+            4,
+            &env.cancel,
+            &env,
+            |idx, _task, _env| {
+                let now = active.fetch_add(1, Ordering::SeqCst) + 1;
+                max_active.fetch_max(now, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(60));
+                active.fetch_sub(1, Ordering::SeqCst);
+                Ok(idx)
+            },
+            |_idx, value| {
+                collected.push(value);
+                Ok(())
+            },
+        )
+        .unwrap();
+        collected.sort_unstable();
+        assert_eq!(collected, (0..8usize).collect::<Vec<_>>());
+        assert!(
+            max_active.load(Ordering::SeqCst) >= 2,
+            "任务应并发执行，实际最大并发 {}",
+            max_active.load(Ordering::SeqCst)
+        );
+        assert!(max_active.load(Ordering::SeqCst) <= 4);
+    }
 }

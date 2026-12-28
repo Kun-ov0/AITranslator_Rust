@@ -9,7 +9,7 @@ use gpui_kit::component::select::Select;
 use gpui_kit::component::slider::Slider;
 
 use crate::app::{AppRoot, SettingsFlag};
-use crate::state::{ParamField, SPEC_RETRY_TIMES};
+use crate::state::{ParamField, SPEC_CONCURRENCY, SPEC_RETRY_TIMES};
 use crate::theme::*;
 use crate::ui::widgets::{field_row, help_tip, section};
 
@@ -66,6 +66,41 @@ pub fn render(
             "当您新建对应类型的任务时，会使用您选择的默认模板参数",
         )),
         template_rows,
+    );
+
+    // 并发翻译
+    let concurrency_row = div()
+        .flex()
+        .items_center()
+        .gap(px(SP_8))
+        .w_full()
+        .child(
+            div()
+                .flex_none()
+                .w(px(120.0))
+                .text_size(px(FS_12))
+                .text_color(pal.text)
+                .child("并发数"),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .child(Slider::new(&root.settings_vm.concurrency.slider)),
+        )
+        .child(
+            Input::new(&root.settings_vm.concurrency.input)
+                .w(px(44.0))
+                .h(px(24.0)),
+        );
+    let sec_concurrency = section(
+        &pal,
+        "并发翻译",
+        Some((
+            "set-help-concurrency",
+            "同时发出的翻译任务数（1–64）。LLM 建议 4–8；遇到限流/429 请降低并发数",
+        )),
+        concurrency_row,
     );
 
     // b. 自动重翻失败部分
@@ -142,6 +177,7 @@ pub fn render(
     );
 
     expect_field(&root.settings_vm.retry, SPEC_RETRY_TIMES);
+    expect_field(&root.settings_vm.concurrency, SPEC_CONCURRENCY);
 
     div()
         .id("settings-scroll")
@@ -155,6 +191,7 @@ pub fn render(
         .gap(px(SP_16))
         .overflow_y_scroll()
         .child(sec_tpl)
+        .child(sec_concurrency)
         .child(sec_retry)
         .child(auto_shutdown)
         .into_any_element()

@@ -211,6 +211,9 @@ pub struct ConfigSaveSet {
     pub translate_failed_times: u32,
     #[serde(rename = "AutoShutdown")]
     pub auto_shutdown: bool,
+    /// 翻译并发线程数，对应旧版 MTool-Translator 的并发翻译设置。
+    #[serde(rename = "MaxWorkers")]
+    pub max_workers: u32,
 }
 
 impl Default for ConfigSaveSet {
@@ -223,6 +226,7 @@ impl Default for ConfigSaveSet {
             translate_failed_again: false,
             translate_failed_times: 3, // 0 在旧版配置里会被忽略，默认按 3 处理
             auto_shutdown: false,
+            max_workers: 8,
         }
     }
 }
@@ -234,6 +238,15 @@ impl ConfigSaveSet {
             3
         } else {
             self.translate_failed_times
+        }
+    }
+
+    /// 实际可用的并发线程数（1–64；配置缺失或为 0 时按默认 8 并发）。
+    pub fn worker_count(&self) -> usize {
+        if self.max_workers == 0 {
+            8
+        } else {
+            self.max_workers.clamp(1, 64) as usize
         }
     }
 
@@ -311,6 +324,9 @@ pub struct CommunicatorConfig {
     pub server_url: String,
     #[serde(rename = "ExpendedParams")]
     pub expended_params: String,
+    /// 翻译时自动请求服务端关闭大模型思考模式（默认开启）。
+    #[serde(rename = "DisableThinking")]
+    pub disable_thinking: bool,
 }
 
 impl Default for CommunicatorConfig {
@@ -327,6 +343,7 @@ impl Default for CommunicatorConfig {
             api_key: String::new(),
             server_url: String::new(),
             expended_params: String::new(),
+            disable_thinking: true,
         }
     }
 }
@@ -350,6 +367,7 @@ impl CommunicatorConfig {
                     && self.api_key == other.api_key
                     && self.server_url == other.server_url
                     && self.expended_params == other.expended_params
+                    && self.disable_thinking == other.disable_thinking
             }
         }
     }

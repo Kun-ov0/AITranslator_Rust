@@ -95,6 +95,13 @@ pub const SPEC_RETRY_TIMES: ParamSpec = ParamSpec {
     decimals: 0,
     snap: false,
 };
+pub const SPEC_CONCURRENCY: ParamSpec = ParamSpec {
+    min: 1.0,
+    max: 64.0,
+    step: 1.0,
+    decimals: 0,
+    snap: false,
+};
 pub const SPEC_GPU_LAYERS: ParamSpec = ParamSpec {
     min: 0.0,
     max: 50.0,
@@ -425,6 +432,7 @@ pub struct SettingsVm {
     pub sel_srt: Entity<SelectState<SearchableVec<String>>>,
     pub sel_txt: Entity<SelectState<SearchableVec<String>>>,
     pub retry: ParamField,
+    pub concurrency: ParamField,
 }
 
 impl SettingsVm {
@@ -441,6 +449,12 @@ impl SettingsVm {
             sel_srt: make_select(window, cx, names(), Some(&config.default_template_srt)),
             sel_txt: make_select(window, cx, names(), Some(&config.default_template_txt)),
             retry: ParamField::new(window, cx, SPEC_RETRY_TIMES, config.retry_times() as f64),
+            concurrency: ParamField::new(
+                window,
+                cx,
+                SPEC_CONCURRENCY,
+                config.worker_count() as f64,
+            ),
         }
     }
 
@@ -460,6 +474,8 @@ impl SettingsVm {
             select_value(state, value, window, cx);
         }
         self.retry.sync(set.retry_times() as f64, window, cx);
+        self.concurrency
+            .sync(set.worker_count() as f64, window, cx);
     }
 }
 

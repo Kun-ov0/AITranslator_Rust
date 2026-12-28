@@ -85,10 +85,12 @@ Windows 10/11 x64 桌面端本地 / OpenAI 兼容接口的大语言模型批量�
   - `CommunicatorType`：0 LLama｜1 OpenAI
   - `配置文件.json`：`{ FileName, TemplateConfig, TranslateType, Progress, Replaces, State }`
   - 模板配置：`{ TemplateDic, PromptTemplate, ReplaceTemplate, VerificationTemplate, CleanTemplate, HistoryCount, TranslatePrams_FirstMult, TranslatePrams_FirstSingle, TranslatePrams_Retry }`；每组翻译参数 = `{ MaxTokens, Temperature, FrequencyPenalty, PresencePenalty, TopP, Stops }`
-  - `ConfigSave_Set`：`DefaultTemplate_MTool/Tpp/Srt/Txt, TranslateFailedAgain, TranslateFailedTimes, AutoShutdown`
-  - 通讯器预设：`{ CommunicatorType, ModelPath, InstructTemplateName, GpuLayerCount, ContextSize, FlashAttention, AutoLoadModel, Model, ApiKey, ServerURL, ExpendedParams }`
+  - `ConfigSave_Set`：`DefaultTemplate_MTool/Tpp/Srt/Txt, TranslateFailedAgain, TranslateFailedTimes, AutoShutdown, MaxWorkers`（`MaxWorkers` 默认 8，范围 1–64）
+  - 通讯器预设：`{ CommunicatorType, ModelPath, InstructTemplateName, GpuLayerCount, ContextSize, FlashAttention, AutoLoadModel, Model, ApiKey, ServerURL, ExpendedParams, DisableThinking }`（`DisableThinking` 默认 true）
 - **翻译管线**：原始数据 → 清理（只做一次，存「清理后的数据」）→ 批量合并翻译（FirstMult）→ 未命中/失败转逐句（FirstSingle）→ 规则校验 → 失败项重试（Retry）→ 落盘「翻译成功 / 翻译失败」→ 合并输出（有失败项先弹确认）。同一时刻只跑一个任务，其余排队 `WaitTranslate`。
-- **通讯器**：OpenAI 兼容 HTTP（POST 到填写的地址，Bearer；`ExpendedParams` 是合并进请求体顶层的 JSON 片段；超时 10 分钟；失败重试 3 次、间隔 1 秒；速度 = `usage.completion_tokens / 耗时`）；内置 LLama（GGUF、GPU 层数、上下文长度、FlashAttention、对话格式、加载进度）。
+- **并发翻译**：按设置中的 `MaxWorkers`（1–64，默认 8）用线程池并发处理翻译批次；每批请求内串行完成校验与重译，结果回到主线程串行落盘与更新进度；DeepSeek / TokenHub 自动限制不超过 4 并发以保护 Prompt Cache。失败任务通过 401/403 不重试、429 退避（1.5s/3s）、其他错误指数退避并加抖动。
+- **关闭思考模式**：`DisableThinking=true` 时按模型/服务商自动追加请求字段：GLM/MiniMax `thinking={"type":"disabled"}`，Qwen/Kimi `enable_thinking=false`，DeepSeek V4 `thinking={"type":"disabled"}`（reasoner/R1 强制思考模型跳过），本地 vLLM/SGLang 的 Qwen 追加 `chat_template_kwargs={"enable_thinking":false}`。
+- **通讯器**：OpenAI 兼容 HTTP（POST 到填写的 Base URL + `/chat/completions`，Bearer；`ExpendedParams` 是合并进请求体顶层的 JSON 片段；连接超时 5 秒、读取超时 60 秒；失败按上述策略重试 3 次；速度 = `usage.completion_tokens / 耗时`）；内置 LLama（GGUF、GPU 层数、上下文长度、FlashAttention、对话格式、加载进度）。
 - **规则脚本**：清理规则、结果校验、对话格式三处旧版是 Roslyn `.csx`，Rust 进程不能直接跑，按 §1.5 决策处理。
 - **Windows 绑定**：explorer 打开文件/目录、`shutdown.exe` 自动关机、托盘、GitHub Releases 更新检查（`Kun-ov0/AITranslator_Rust`，UA `Tauri-fetch`）。
 
@@ -327,7 +329,7 @@ Windows 10/11 x64 桌面端本地 / OpenAI 兼容接口的大语言模型批量�
 任务：实现 src/core/*，让 UI 不依赖翻译引擎也能跑真实数据；所有磁盘格式与旧版兼容。
 
 要求：
-1. config.rs：Config.json 结构与字段名照旧（PascalCase）：AgreedStatement、DefaultCommunicator、Set{ DefaultTemplate_MTool/Tpp/Srt/Txt, TranslateFailedAgain, TranslateFailedTimes, AutoShutdown }。缺字段用旧版默认值（重翻次数 3 / 模板名见 ConfigSave_Set 默认值）。保存为 2 空格缩进 UTF-8 无 BOM。
+1. config.rs：Config.json 结构与字段名照旧（PascalCase）：AgreedStatement、DefaultCommunicator、Set{ DefaultTemplate_MTool/Tpp/Srt/Txt, TranslateFailedAgain, TranslateFailedTimes, AutoShutdown, MaxWorkers }。缺字段用旧版默认值（重翻次数 3 / 并发数 8 / 模板名见 ConfigSave_Set 默认值）。保存为 2 空格缩进 UTF-8 无 BOM。
 2. task.rs：TaskState（判别值 0..8，含中文标签）、TranslateDataType（0..4）、Task 结构（id=目录名、file_name、kind、state、progress、speed、template_name、replaces、dir）。配置文件 配置文件.json 字段：FileName / TemplateConfig / TranslateType / Progress / Replaces / State，枚举按整数读写。
 3. store.rs：启动扫描 翻译数据/*/配置文件.json（按目录创建时间升序），State==Completed 进 completed，其余进 unfinished；提供 add_from_file(路径)（.json→KV、.srt→Srt、.txt→Txt）、add_from_folder(路径)（Tpp）、remove(task)（目录移入回收站，用 trash crate；失败返回错误，不静默删）。新任务目录名沿用 8.3 随机串风格。数据根目录 = 可执行文件所在目录（便携式），不是当前工作目录。新任务创建时把源数据复制/转换并落盘为 原始数据.*，并写入 配置文件.json，流程同旧 TranslationTask 构造函数。
 4. templates.rs：扫描 模板/ 产出 TemplateConfigs（模板/<名>.json，结构化解析）、TemplateDics（模板/<目录>/{提示词,名词替换,清理规则,校验规则}）、InstructTemplates（加载器/内置加载器/对话格式/*.csx）、CommunicatorParams（加载器/*.json）；提供 reload() 供 1 秒轮询调用，变更时保留同名选中项。
@@ -451,8 +453,9 @@ Windows 10/11 x64 桌面端本地 / OpenAI 兼容接口的大语言模型批量�
 1. 编辑模型：进入视图时从已保存设置复制一份草稿；修改只动草稿；区块头右侧 64×32 primary 按钮（check 14 +「应用」）仅在有改动时可点，点击写回并保存 Config.json，草稿归零；未应用离开视图则丢弃草稿（下次进入重新加载）。不要 toast。
 2. 内容（Scrollable，左右 12、上下 12，分组间距 16）：
    a. section「默认模板」+ help「当您新建对应类型的任务时，会使用您选择的默认模板参数」。四行 field_row，label 宽 120：「MTool (json文件)」「T++ (csv文件夹)」「字幕 (srt文件)」「文本 (txt文件)」，各一个 Select（模板配置列表，显示 Name）。
-   b. section「自动重翻失败部分」：标题旁 Checkbox「自动重翻失败部分」+ help「当翻译任务完成时存在翻译失败部分，不等待合并，而是将翻译失败的部分进行重新翻译」。一行：标签「重翻次数」+ Slider 1–10 + 44px 数字输入（双向同步）；未勾选时整行禁用；默认 3。
-   c. 底部 Checkbox「全部翻译完成自动关闭电脑 (仅此次翻译生效)」。
+   b. section「并发翻译」+ help「同时发出的翻译任务数（1–64）。LLM 建议 4–8；遇到限流/429 请降低并发数」：一行标签「并发数」+ Slider 1–64 + 44px 数字输入（双向同步）；默认 8。
+   c. section「自动重翻失败部分」：标题旁 Checkbox「自动重翻失败部分」+ help「当翻译任务完成时存在翻译失败部分，不等待合并，而是将翻译失败的部分进行重新翻译」。一行：标签「重翻次数」+ Slider 1–10 + 44px 数字输入（双向同步）；未勾选时整行禁用；默认 3。
+   d. 底部 Checkbox「全部翻译完成自动关闭电脑 (仅此次翻译生效)」。
 3. 所有旧 `[?]` 改为对应标题/标签旁的 circle-help 图标 + Tooltip（原文），不写额外说明。
 4. 校验：数值输入失焦夹取范围。
 
@@ -509,7 +512,7 @@ Windows 10/11 x64 桌面端本地 / OpenAI 兼容接口的大语言模型批量�
 2. 展开面板：锚底向上生长，宽 400，高随内容（约 250–330），raised 底，上边 1px border，顶部圆角 8，允许一层阴影；覆盖内容不挤压列表；展开/收起 160ms ease-out。
 3. 面板内容（padding 16/12，自上而下）：
    a. 模式 Select（宽 120）：「内置加载器」「OpenAI」。模型已加载/加载中、有进行中任务、手动翻译中时禁用。
-   b. OpenAI 区（仅 OpenAI 模式）：三行 field_row（label 宽 60）「请求地址」「API密钥」「模型」→ Input（server_url、api_key、model）；下方「额外参数」多行 Textarea（等宽 12，3 行高，ExpendedParams 原文）。有任务或手动翻译中时全部禁用。
+   b. OpenAI 区（仅 OpenAI 模式）：三行 field_row（label 宽 60）「请求地址」「API密钥」「模型」→ Input（server_url、api_key、model）；API 密钥下方为 Switch「自动关闭思考模式」（对应预设字段 `DisableThinking`，默认开启，help 说明按厂商追加 `thinking.type=disabled` / `enable_thinking=false` 等参数）；下方「额外参数」多行 Textarea（等宽 12，3 行高，ExpendedParams 原文）。有任务或手动翻译中时全部禁用。
    c. 内置区（仅内置模式）：
       - 模型文件按钮：全宽 30 高 outline，folder-open 14 + 文件名（basename；未选显示「选择模型文件」）；已加载/加载中禁用。下方 3px Progress，仅加载中或已加载显示。
       - 「对话格式」行：label + Select（占满剩余）+ 3 个 24×24 ghost 图标按钮：eye「查看」、file-text「打开文件」、folder-open「打开文件夹」；加载中/已加载禁用。
@@ -574,12 +577,13 @@ Windows 10/11 x64 桌面端本地 / OpenAI 兼容接口的大语言模型批量�
    没有内置等价物的模板名：启动任务时报错「规则模板 [名] 暂不支持」，不静默替换。
 3. 翻译流程（engine/scheduler.rs，严格按旧 TranslatorBase / KVTranslator / SrtTranslator / TppTranslator / TxtTranslator）：
    - 单任务并发：同一时刻 1 个 ActiveTask，其余排队 WaitTranslate；状态流转 Initialized→Cleaning→Translating→(WaitPause→Pause)→WaitMerge→Merging→Completed。
+   - 任务内并发：按 `MaxWorkers` 建立线程池，KV/Tpp 按 100 字符分块、Txt 按 200 字符分块、Srt 逐条，作为并发任务分发；每个 worker 使用独立上下文记忆与通讯器共享连接池，完成后经 channel 回主线程串行写盘、更新进度与日志；取消时停止派发并中断等待。
    - 清理、替换词、示例提示词（模板 JSON）、上下文记忆（HistoryCount）、批量合并（FirstMult）→ 未命中/失败转逐句（FirstSingle）→ 校验 → 重试（Retry）→ 成功/失败落盘 → 合并。
    - 暂停/取消可中断 HTTP 与本地推理；每批结束保存进度、速度（Tokens/s）并推事件。
    - 自动重翻失败（TranslateFailedAgain + Times）、全部完成后自动关机（仅 Windows）。
 4. 通讯器（engine/communicator.rs）：
    - trait Communicator { fn translate(...) -> Result<String, TranslateError>; fn cancel(); }
-   - OpenAI 兼容：POST server_url，Authorization: Bearer；请求体含 model、messages、5 个参数与 Stops；ExpendedParams 解析为 JSON 片段合并到请求体顶层；超时 10 分钟；非 200 / 超时 / 网络错误重试 3 次、间隔 1 秒；成功取 choices[0].message.content 并 trim；速度 = usage.completion_tokens / 耗时。
+   - OpenAI 兼容：POST server_url（自动去掉重复的 `/chat/completions` 后缀再拼接），Authorization: Bearer；请求体含 model、messages、5 个参数与 Stops；ExpendedParams 解析为 JSON 片段合并到请求体顶层；`DisableThinking` 开启时按厂商追加关闭思考字段；连接超时 5 秒、读取超时 60 秒；401/403 不重试，429 按 1.5s/3s 退避，其他失败重试 3 次并指数退避加抖动；成功取 choices[0].message.content 并 trim；速度 = usage.completion_tokens / 耗时。
    - 本地 LLama：llama.cpp Rust 绑定放在可选 feature 后；支持 GGUF 路径、GPU 层数、上下文长度、FlashAttention、加载进度回调、取消；对话格式编码走 engine/rules。
 5. UI 联动：引擎事件经 channel 回 AppState 并触发重绘；渲染线程绝不阻塞等待网络或模型。
 

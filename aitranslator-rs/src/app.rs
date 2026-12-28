@@ -67,6 +67,8 @@ impl ActiveView {
 pub enum FieldId {
     SetRetryText,
     SetRetrySlider,
+    SetConcurrencyText,
+    SetConcurrencySlider,
     TplHistoryText,
     TplHistorySlider,
     TplParamText(usize, ParamKey),
@@ -350,9 +352,13 @@ impl AppRoot {
         }
 
         // 模型面板数字输入
-        let comm_inputs: [(Entity<InputState>, FieldId); 2] = [
+        let comm_inputs: [(Entity<InputState>, FieldId); 3] = [
             (self.comm_vm.gpu.input.clone(), FieldId::CommGpuText),
             (self.comm_vm.ctx.input.clone(), FieldId::CommCtxText),
+            (
+                self.settings_vm.concurrency.input.clone(),
+                FieldId::SetConcurrencyText,
+            ),
         ];
         for (entity, id) in comm_inputs {
             self.subs.push(
@@ -396,6 +402,10 @@ impl AppRoot {
             (
                 self.settings_vm.retry.slider.clone(),
                 FieldId::SetRetrySlider,
+            ),
+            (
+                self.settings_vm.concurrency.slider.clone(),
+                FieldId::SetConcurrencySlider,
             ),
             (
                 self.template_vm.history.slider.clone(),
@@ -1108,6 +1118,33 @@ impl AppRoot {
                 }
                 self.settings_vm.retry.sync_input_only(v, window, cx);
             }
+            FieldId::SetConcurrencyText => {
+                let text = self.settings_vm.concurrency.input_text(cx);
+                if blur {
+                    if let Some(d) = &self.settings_draft {
+                        let v = SPEC_CONCURRENCY.clamp(d.worker_count() as f64);
+                        self.settings_vm.concurrency.sync(v, window, cx);
+                    }
+                } else if let Some(v) = parse_f64(&text) {
+                    let v = SPEC_CONCURRENCY.clamp(v);
+                    if let Some(d) = &mut self.settings_draft {
+                        d.max_workers = v.round() as u32;
+                    }
+                    self.settings_vm
+                        .concurrency
+                        .sync_slider_only(v, window, cx);
+                }
+            }
+            FieldId::SetConcurrencySlider => {
+                let v = self.settings_vm.concurrency.slider.read(cx).value();
+                let v = SPEC_CONCURRENCY.clamp(v.end() as f64);
+                if let Some(d) = &mut self.settings_draft {
+                    d.max_workers = v.round() as u32;
+                }
+                self.settings_vm
+                    .concurrency
+                    .sync_input_only(v, window, cx);
+            }
             FieldId::TplHistoryText => {
                 let text = self.template_vm.history.input_text(cx);
                 if blur {
@@ -1217,6 +1254,15 @@ impl AppRoot {
                     d.translate_failed_times = v.round() as u32;
                 }
                 self.settings_vm.retry.sync_input_only(v, window, cx);
+            }
+            FieldId::SetConcurrencySlider => {
+                let v = SPEC_CONCURRENCY.clamp(value);
+                if let Some(d) = &mut self.settings_draft {
+                    d.max_workers = v.round() as u32;
+                }
+                self.settings_vm
+                    .concurrency
+                    .sync_input_only(v, window, cx);
             }
             FieldId::TplHistorySlider => {
                 let v = SPEC_HISTORY.clamp(value);
@@ -2035,6 +2081,19 @@ impl AppRoot {
             self.log(format!("已选择模型文件：{}", self.comm.model_path));
         }
         let _ = window;
+    }
+
+    pub fn set_disable_thinking(&mut self, checked: bool, cx: &mut App) {
+        if self.comm.disable_thinking == checked {
+            return;
+        }
+        self.comm.disable_thinking = checked;
+        self.refresh_comm_current(cx);
+        self.log(if checked {
+            "已开启自动关闭大模型思考模式"
+        } else {
+            "已关闭自动关闭大模型思考模式"
+        });
     }
 
     pub fn toggle_load_model(&mut self, window: &mut Window, cx: &mut App) {

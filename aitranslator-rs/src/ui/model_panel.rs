@@ -121,6 +121,34 @@ pub fn render_panel(
                     .h(px(30.0))
                     .disabled(openai_disabled),
             ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(SP_6))
+                    .w_full()
+                    .h(px(22.0))
+                    .child(
+                        Switch::new("comm-disable-thinking")
+                            .checked(root.comm.disable_thinking)
+                            .disabled(openai_disabled)
+                            .on_click(cx.listener(|this, checked: &bool, _window, cx| {
+                                this.set_disable_thinking(*checked, cx);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(FS_12))
+                            .text_color(pal.text_muted)
+                            .child("自动关闭思考模式"),
+                    )
+                    .child(help_tip(
+                        &pal,
+                        "comm-help-disable-thinking",
+                        "翻译时自动按模型/服务商追加关闭思考参数（如 thinking.type=disabled、enable_thinking=false），省 token 并加快响应；DeepSeek reasoner/R1 等强制思考模型除外",
+                    )),
+            )
             .child(field_row(
                 &pal,
                 "模型",

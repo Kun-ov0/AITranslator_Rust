@@ -31,14 +31,59 @@ impl ChatRequest {
         }
     }
 
-    /// 序列化为 JSON，并把用户自定义的扩展参数（已是 `"k":"v",...` 片段）插到最后一个 `}` 之前。
+    /// 序列化为 JSON，并把用户自定义的扩展参数（已是 `"k":"v",...` 片段）合并到请求体顶层。
     /// 对应旧版 `PostDataNormal.ToString()`。
     pub fn to_request_json(&self, expended: &str) -> Result<String, serde_json::Error> {
-        let mut json = serde_json::to_string(self)?;
+        self.to_request_json_with_fields(expended, &serde_json::Map::new())
+    }
+
+    /// 合并扩展参数，并追加自动生成的顶层字段（如关闭思考模式参数）。
+    /// 自动字段优先级最高，会覆盖用户手填的同名参数，避免出现重复 JSON 键。
+    pub fn to_request_json_with_fields(
+        &self,
+        expended: &str,
+        fields: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<String, serde_json::Error> {
         let expanded = expended.trim();
+        let parsed_extra = if expanded.is_empty() {
+            Some(serde_json::Map::new())
+        } else {
+            match serde_json::from_str::<serde_json::Value>(&format!("{{{expanded}}}")) {
+                Ok(serde_json::Value::Object(map)) => Some(map),
+                _ => None,
+            }
+        };
+
+        // 正常情况：字段顺序保持旧版：基础字段 → 扩展参数 → 自动字段。
+        if let Some(extra) = parsed_extra {
+            let mut base = serde_json::to_value(self)?;
+            if let Some(obj) = base.as_object_mut() {
+                for (key, value) in extra {
+                    obj.insert(key, value);
+                }
+                for (key, value) in fields {
+                    obj.insert(key.clone(), value.clone());
+                }
+            }
+            return serde_json::to_string(&base);
+        }
+
+        // 兼容非法片段：保持旧版字符串裁剪行为，把原文插到最后一个 `}` 前。
+        let mut json = serde_json::to_string(self)?;
+        let mut tail = String::new();
         if !expanded.is_empty() {
+            tail.push(',');
+            tail.push_str(expanded);
+        }
+        for (key, value) in fields {
+            tail.push(',');
+            tail.push_str(&serde_json::to_string(key)?);
+            tail.push(':');
+            tail.push_str(&serde_json::to_string(value)?);
+        }
+        if !tail.is_empty() {
             if let Some(pos) = json.rfind('}') {
-                json.insert_str(pos, &format!(",{expanded}"));
+                json.insert_str(pos, &tail);
             }
         }
         Ok(json)
@@ -111,6 +156,21 @@ mod tests {
         // 无扩展参数时不加逗号
         let plain = req.to_request_json("  ").unwrap();
         assert!(plain.ends_with(r#""stop":[]}"#));
+    }
+
+    #[test]
+    fn request_json_appends_no_think_fields_last() {
+        let params = TranslateParams::default();
+        let req = ChatRequest::new("qwen3", &params, vec![]);
+        let mut fields = serde_json::Map::new();
+        fields.insert("enable_thinking".into(), serde_json::json!(false));
+        let json = req
+            .to_request_json_with_fields(r#""enable_thinking":true"#, &fields)
+            .unwrap();
+        assert!(json.ends_with(r#","enable_thinking":false}"#));
+        assert_eq!(json.matches("\"enable_thinking\"").count(), 1);
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.get("enable_thinking"), Some(&serde_json::json!(false)));
     }
 
     #[test]
