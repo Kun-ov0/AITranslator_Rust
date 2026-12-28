@@ -1,0 +1,39 @@
+[package]
+name = "aitranslator"
+version = "2.2.3"
+edition = "2024"
+description = "AITranslator — local / OpenAI-compatible batch translation tool (Rust + GPUI port)"
+
+[dependencies]
+gpui-kit = "1.1.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+indexmap = { version = "2", features = ["serde"] }
+encoding_rs = "0.8"
+regex = "1"
+unicode-normalization = "0.1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "json"] }
+trash = "5"
+thiserror = "2"
+
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
+rfd = "0.15"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+tray-icon = "0.21"
+image = { version = "0.25", default-features = false, features = ["ico"] }
+raw-window-handle = "0.6"
+
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = 2
+lto = false
+codegen-units = 16
+
+[profile.dev]
+opt-level = 0
+debug = 1
