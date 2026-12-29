@@ -186,19 +186,42 @@ pub fn render_header(
             }
             ActiveView::Logs => {
                 let empty = root.logs.is_empty();
-                div().flex().items_center().child(head_btn(
-                    &pal,
-                    "logs-clear",
-                    "清空",
-                    IconName::Trash,
-                    BtnKind::Outline,
-                    empty,
-                    None,
-                    cx.listener(|this, _, _window, cx| {
-                        this.clear_logs();
-                        cx.notify();
-                    }),
-                ))
+                let copied = root.logs_copied;
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(HEADER_GAP))
+                    .child(head_btn_w(
+                        &pal,
+                        "logs-copy",
+                        if copied { "已复制" } else { "复制全部" },
+                        if copied { IconName::Check } else { IconName::Copy },
+                        TEXT_BTN_WIDE,
+                        BtnKind::Outline,
+                        empty,
+                        if copied {
+                            Some("已复制到剪贴板")
+                        } else {
+                            Some("复制全部日志到剪贴板")
+                        },
+                        cx.listener(|this, _, _window, cx| {
+                            this.copy_all_logs(cx);
+                            cx.notify();
+                        }),
+                    ))
+                    .child(head_btn(
+                        &pal,
+                        "logs-clear",
+                        "清空",
+                        IconName::Trash,
+                        BtnKind::Outline,
+                        empty,
+                        None,
+                        cx.listener(|this, _, _window, cx| {
+                            this.clear_logs();
+                            cx.notify();
+                        }),
+                    ))
             }
             ActiveView::Templates => div(),
         });

@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
-    AnyWindowHandle, App, Context, Entity, FocusHandle, Focusable, IntoElement, Render,
-    ScrollHandle, Window,
+    AnyWindowHandle, App, ClipboardItem, Context, Entity, FocusHandle, Focusable, IntoElement,
+    Render, ScrollHandle, Window,
 };
 
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -114,6 +114,21 @@ pub struct LogLine {
     pub msg: String,
 }
 
+/// 把全部日志拼成纯文本（每行 `[时间]内容`），供「复制全部」写入剪贴板。
+pub fn logs_to_text(logs: &VecDeque<LogLine>) -> String {
+    let mut out = String::new();
+    for (i, line) in logs.iter().enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        out.push('[');
+        out.push_str(&line.stamp);
+        out.push(']');
+        out.push_str(&line.msg);
+    }
+    out
+}
+
 // ───────────────────────────── AppRoot ─────────────────────────────
 
 pub struct AppRoot {
@@ -131,6 +146,8 @@ pub struct AppRoot {
     pub done_scroll: ScrollHandle,
     pub model_scroll: ScrollHandle,
     pub log_follow: bool,
+    pub logs_copied: bool,
+    pub logs_copy_seq: u32,
     pub drag_hover: bool,
     pub dark_theme: bool,
 
@@ -251,6 +268,8 @@ impl AppRoot {
             done_scroll: ScrollHandle::new(),
             model_scroll: ScrollHandle::new(),
             log_follow: true,
+            logs_copied: false,
+            logs_copy_seq: 0,
             drag_hover: false,
             dark_theme: crate::theme::is_dark(cx),
             tx: Arc::new(Mutex::new(tx)),
@@ -613,6 +632,32 @@ impl AppRoot {
 
     pub fn clear_logs(&mut self) {
         self.logs.clear();
+        self.logs_copied = false;
+        self.logs_copy_seq = self.logs_copy_seq.wrapping_add(1);
+    }
+
+    /// 一键复制全部日志到系统剪贴板，并让按钮短暂显示「已复制」。
+    pub fn copy_all_logs(&mut self, cx: &mut App) {
+        let text = logs_to_text(&self.logs);
+        if text.is_empty() {
+            return;
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.logs_copied = true;
+        self.logs_copy_seq = self.logs_copy_seq.wrapping_add(1);
+        let seq = self.logs_copy_seq;
+        let exec = cx.background_executor().clone();
+        let weak = self.self_weak.clone();
+        cx.spawn(async move |cx| {
+            exec.timer(Duration::from_millis(1600)).await;
+            let _ = weak.update(cx, |this, cx| {
+                if this.logs_copy_seq == seq {
+                    this.logs_copied = false;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     // ───────────────────────────── 视图切换 ─────────────────────────────
@@ -2292,5 +2337,29 @@ impl AppRoot {
             self.log(format!("打开文件夹失败：{}", e.message()));
         }
         let _ = (window, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(stamp: &str, msg: &str) -> LogLine {
+        LogLine {
+            stamp: stamp.to_string(),
+            msg: msg.to_string(),
+        }
+    }
+
+    #[test]
+    fn logs_to_text_joins_with_newlines() {
+        let mut logs = VecDeque::new();
+        assert_eq!(logs_to_text(&logs), "");
+        logs.push_back(line("2026-12-29 17:00:00", "程序启动"));
+        logs.push_back(line("2026-12-29 17:00:01", "开始翻译\n第二行"));
+        assert_eq!(
+            logs_to_text(&logs),
+            "[2026-12-29 17:00:00]程序启动\n[2026-12-29 17:00:01]开始翻译\n第二行"
+        );
     }
 }
