@@ -8,6 +8,7 @@ pub mod prompt;
 pub mod rules;
 pub mod thinking;
 pub mod runner;
+pub mod speed;
 pub mod translate_data;
 
 pub use runner::{CancelFlag, EngineEvent, Outcome, RunConfig, spawn};

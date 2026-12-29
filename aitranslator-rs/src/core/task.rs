@@ -21,7 +21,7 @@ pub struct Task {
     pub replaces: Vec<(String, String)>,
     pub state: TaskState,
     pub progress: f64,
-    /// 当前速度（token/s），仅运行中有效。
+    /// 当前翻译速度（条/秒，最近 3 秒滚动窗口），仅运行中有效。
     pub speed: f64,
 }
 

@@ -90,7 +90,7 @@ Windows 10/11 x64 桌面端本地 / OpenAI 兼容接口的大语言模型批量�
 - **翻译管线**：原始数据 → 清理（只做一次，存「清理后的数据」）→ 批量合并翻译（FirstMult）→ 未命中/失败转逐句（FirstSingle）→ 规则校验 → 失败项重试（Retry）→ 落盘「翻译成功 / 翻译失败」→ 合并输出（有失败项先弹确认）。同一时刻只跑一个任务，其余排队 `WaitTranslate`。
 - **并发翻译**：按设置中的 `MaxWorkers`（1–64，默认 8）用线程池并发处理翻译批次；每批请求内串行完成校验与重译，结果回到主线程串行落盘与更新进度；DeepSeek / TokenHub 自动限制不超过 4 并发以保护 Prompt Cache。失败任务通过 401/403 不重试、429 退避（1.5s/3s）、其他错误指数退避并加抖动。
 - **关闭思考模式**：`DisableThinking=true` 时按模型/服务商自动追加请求字段：GLM/MiniMax `thinking={"type":"disabled"}`，Qwen/Kimi `enable_thinking=false`，DeepSeek V4 `thinking={"type":"disabled"}`（reasoner/R1 强制思考模型跳过），本地 vLLM/SGLang 的 Qwen 追加 `chat_template_kwargs={"enable_thinking":false}`。
-- **通讯器**：OpenAI 兼容 HTTP（POST 到填写的 Base URL + `/chat/completions`，Bearer；`ExpendedParams` 是合并进请求体顶层的 JSON 片段；连接超时 5 秒、读取超时 60 秒；失败按上述策略重试 3 次；速度 = `usage.completion_tokens / 耗时`）；内置 LLama（GGUF、GPU 层数、上下文长度、FlashAttention、对话格式、加载进度）。
+- **通讯器**：OpenAI 兼容 HTTP（POST 到填写的 Base URL + `/chat/completions`，Bearer；`ExpendedParams` 是合并进请求体顶层的 JSON 片段；连接超时 5 秒、读取超时 60 秒；失败按上述策略重试 3 次）；内置 LLama（GGUF、GPU 层数、上下文长度、FlashAttention、对话格式、加载进度）。
 - **规则脚本**：清理规则、结果校验、对话格式三处旧版是 Roslyn `.csx`，Rust 进程不能直接跑，按 §1.5 决策处理。
 - **Windows 绑定**：explorer 打开文件/目录、`shutdown.exe` 自动关机、托盘、GitHub Releases 更新检查（`Kun-ov0/AITranslator_Rust`，UA `Tauri-fetch`）。
 
@@ -228,7 +228,7 @@ Windows 10/11 x64 桌面端本地 / OpenAI 兼容接口的大语言模型批量�
 │  ·   │───────────────────────────────────────│
 │ 栏目 │ ┌───────────────────────────────────┐ │
 │ 50   │ │ 文件名.txt              ⋯ 动作列   │ │ 52  卡片（间距 4）
-│ 图标 │ │ 42.18%   正在翻译   18.6 Tokens/s  │ │
+│ 图标 │ │ 42.18%   正在翻译   18.6 条/秒      │ │
 │      │ │ ▓▓▓▓▓▓▓▓░░░░░░░░░░░░░░░░░░░░░░░░░ │ │
 │      │ └───────────────────────────────────┘ │
 ├──────┴───────────────────────────────────────┤
@@ -362,7 +362,7 @@ Windows 10/11 x64 桌面端本地 / OpenAI 兼容接口的大语言模型批量�
 2. 列表：内容区左右内边距 6，卡片间距 4，虚拟列表。卡片 340×52，内边距 10/8，surface 底、1px border、圆角 6；hover 边框变 border-strong。
    卡片内容：
    - 第一行：文件名（12px text 色，单行省略，最大约 200px，tooltip 显示完整文件名）。
-   - 第二行：百分比（等宽 12，宽 52，右对齐，{:.2}%）+ 状态中文（12 muted）+ 速度（仅 Translating 显示，等宽 12 muted，{:.1} Tokens/s）。
+   - 第二行：百分比（等宽 12，宽 52，右对齐，{:.2}%）+ 状态中文（12 muted）+ 速度（仅 Translating 显示，等宽 12 muted，{:.1} 条/秒）。
    - 右侧动作列固定 24×24 图标按钮，间距 2，顺序固定：设置翻译参数 sliders-horizontal｜重翻错误部分 rotate-ccw｜合并 git-merge｜打开文件夹 folder-open｜开始/暂停 play·pause｜删除 x。显示与可用严格按旧版规则：
        设置：仅当状态不在 [WaitTranslate, Translating, WaitPause, WaitMerge, Merging, Cleaning] 时显示且可用；
        重翻错误部分、合并：仅当状态 == WaitMerge 时显示且可用；
@@ -579,11 +579,11 @@ Windows 10/11 x64 桌面端本地 / OpenAI 兼容接口的大语言模型批量�
    - 单任务并发：同一时刻 1 个 ActiveTask，其余排队 WaitTranslate；状态流转 Initialized→Cleaning→Translating→(WaitPause→Pause)→WaitMerge→Merging→Completed。
    - 任务内并发：按 `MaxWorkers` 建立线程池，KV/Tpp 按 100 字符分块、Txt 按 200 字符分块、Srt 逐条，作为并发任务分发；每个 worker 使用独立上下文记忆与通讯器共享连接池，完成后经 channel 回主线程串行写盘、更新进度与日志；取消时停止派发并中断等待。
    - 清理、替换词、示例提示词（模板 JSON）、上下文记忆（HistoryCount）、批量合并（FirstMult）→ 未命中/失败转逐句（FirstSingle）→ 校验 → 重试（Retry）→ 成功/失败落盘 → 合并。
-   - 暂停/取消可中断 HTTP 与本地推理；每批结束保存进度、速度（Tokens/s）并推事件。
+   - 暂停/取消可中断 HTTP 与本地推理；每批结束保存进度并推事件；速度按「条/秒」显示，使用最近 3 秒滚动窗口（每完成一个任务按批内条目数记入，窗口内条目数除以实际启动时长，满 3 秒固定除以 3 秒；池主线程每 250ms 心跳刷新，超过 3 秒无新条目则回落到 0）。
    - 自动重翻失败（TranslateFailedAgain + Times）、全部完成后自动关机（仅 Windows）。
 4. 通讯器（engine/communicator.rs）：
    - trait Communicator { fn translate(...) -> Result<String, TranslateError>; fn cancel(); }
-   - OpenAI 兼容：POST server_url（自动去掉重复的 `/chat/completions` 后缀再拼接），Authorization: Bearer；请求体含 model、messages、5 个参数与 Stops；ExpendedParams 解析为 JSON 片段合并到请求体顶层；`DisableThinking` 开启时按厂商追加关闭思考字段；连接超时 5 秒、读取超时 60 秒；401/403 不重试，429 按 1.5s/3s 退避，其他失败重试 3 次并指数退避加抖动；成功取 choices[0].message.content 并 trim；速度 = usage.completion_tokens / 耗时。
+   - OpenAI 兼容：POST server_url（自动去掉重复的 `/chat/completions` 后缀再拼接），Authorization: Bearer；请求体含 model、messages、5 个参数与 Stops；ExpendedParams 解析为 JSON 片段合并到请求体顶层；`DisableThinking` 开启时按厂商追加关闭思考字段；连接超时 5 秒、读取超时 60 秒；401/403 不重试，429 按 1.5s/3s 退避，其他失败重试 3 次并指数退避加抖动；成功取 choices[0].message.content 并 trim。
    - 本地 LLama：llama.cpp Rust 绑定放在可选 feature 后；支持 GGUF 路径、GPU 层数、上下文长度、FlashAttention、加载进度回调、取消；对话格式编码走 engine/rules。
 5. UI 联动：引擎事件经 channel 回 AppState 并触发重绘；渲染线程绝不阻塞等待网络或模型。
 

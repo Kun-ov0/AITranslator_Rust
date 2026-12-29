@@ -97,7 +97,8 @@ Linux 上直接运行需要 X11 相关系统库（`libxcb1-dev`、`libxcb-xkb-de
 - 并发翻译：设置页可配置 1–64 线程（默认 8），KV/Tpp/Txt 按批次、Srt 按条目并发请求；结果回主线程串行落盘；DeepSeek / TokenHub 自动限制 4 并发以复用 Prompt Cache；429 退避 1.5s/3s，其他失败指数退避并加抖动，401/403 不重试。
 - 自动关闭大模型思考模式：模型面板开关（加载器预设字段 `DisableThinking`，默认开），按模型/服务商自动追加 `thinking.type=disabled`（GLM / MiniMax / DeepSeek V4）、`enable_thinking=false`（Qwen / Kimi）、`chat_template_kwargs.enable_thinking=false`（本地 vLLM/SGLang Qwen）；DeepSeek reasoner/R1 强制思考模型跳过。
 - 自动重翻失败（次数 1–10）、全部翻译完成后自动关机（仅 Windows，本次运行生效）。
-- 通讯器：OpenAI 兼容 HTTP（ExpendedParams 合并、连接 5 秒/读取 60 秒超时、重试退避、Tokens/s 速度统计）；内置加载器预设管理（新建 / 重命名 / 删除 / 保存 / 设为默认）。
+- 通讯器：OpenAI 兼容 HTTP（ExpendedParams 合并、连接 5 秒/读取 60 秒超时、重试退避）；内置加载器预设管理（新建 / 重命名 / 删除 / 保存 / 设为默认）。
+- 翻译速度：按「条/秒」显示，统计最近 3 秒滚动窗口内完成的翻译条目数（批量任务按批内条目数计入）；每 250ms 刷新一次，超过 3 秒无新条目完成时回落为 0。
 - 清理规则、结果校验、对话格式（ChatML / Gemma2）为 Rust 内置实现，语义对齐旧版脚本；启动后 1 秒轮询模板与加载器目录并自动刷新。
 - 托盘：最小化隐藏到托盘、双击托盘恢复、右键「退出」；标题栏 × 直接退出并清理托盘。
 - 检查更新：GitHub Releases `Kun-ov0/AITranslator_Rust` 最新版本比较与更新日志展示。

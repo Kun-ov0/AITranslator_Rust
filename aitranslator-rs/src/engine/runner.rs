@@ -5,6 +5,7 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
+use std::time::Duration;
 
 use crate::core::config::{
     CommunicatorConfig, ConfigSaveSet, ExampleDialogue, TaskState, TemplateConfigData,
@@ -17,6 +18,7 @@ use crate::engine::communicator::{self, Communicator, TranslateError};
 use crate::engine::line_break::{DEFAULT_ESCAPES, calculate_newline_positions, insert_newlines};
 use crate::engine::persist::SrtData as SrtItem;
 use crate::engine::rules::{VerifyRule, load_clean_rule, load_verify_rule};
+use crate::engine::speed::SpeedMeter;
 use crate::engine::translate_data::AnyData;
 
 // ───────────────────────────── 事件与结果 ─────────────────────────────
@@ -186,6 +188,8 @@ struct Env<'a> {
     example: Vec<ExampleDialogue>,
     verify: VerifyRule,
     history: VecDeque<ExampleDialogue>,
+    /// 翻译速度：最近 3 秒窗口内完成的条目数 / 秒（仅主线程的 Env 会更新）。
+    speed: SpeedMeter,
 }
 
 impl<'a> Env<'a> {
@@ -206,6 +210,17 @@ impl<'a> Env<'a> {
     }
     fn emit_state(&self, state: TaskState) {
         self.emit(EngineEvent::State(state));
+    }
+    fn record_speed(&mut self, entries: usize) {
+        if entries == 0 {
+            return;
+        }
+        let rate = self.speed.record(entries);
+        self.emit(EngineEvent::Speed(rate));
+    }
+    fn tick_speed(&mut self) {
+        let rate = self.speed.tick();
+        self.emit(EngineEvent::Speed(rate));
     }
     fn cancelled(&self) -> bool {
         self.cancel.is_cancelled()
@@ -263,7 +278,6 @@ impl<'a> Env<'a> {
             .translate(&params, headers, &histories, &input, &move || {
                 cancelled.is_cancelled()
             })?;
-        self.emit(EngineEvent::Speed(result.1));
         Ok(result.0)
     }
 
@@ -508,6 +522,7 @@ fn run(cfg: RunConfig, cancel: CancelFlag, emit: EmitFn<'_>) -> Outcome {
         example,
         verify,
         history,
+        speed: SpeedMeter::new(),
     };
 
     // 并发线程数：默认取自设置；DeepSeek / TokenHub 参考项目做法限制在 4 线程以内，
@@ -635,39 +650,35 @@ fn calculate_progress(env: &Env, data: &AnyData) {
 
 // ───────────────────────────── 并发调度 ─────────────────────────────
 
+/// 并发池向调用线程回调的事件。
+enum PoolEvent<R> {
+    /// 某个任务完成，`R` 为该任务产出的结果。
+    Result(usize, R),
+    /// 定时心跳：没有新任务完成时也刷新一次速度（供最近 3 秒滚动窗口回落）。
+    Tick,
+}
+
 /// 用 `workers` 个线程并发处理任务；结果通过 channel 回到调用线程，
-/// 由 `on_result` 在调用线程里串行写入翻译数据并保存，避免多线程同时改文件。
+/// 由 `on_event` 在调用线程里串行写入翻译数据并保存，避免多线程同时改文件。
 fn run_parallel<'a, T, R, W, C>(
     tasks: Vec<T>,
     workers: usize,
     cancel: &CancelFlag,
     base_env: &Env<'a>,
     work: W,
-    mut on_result: C,
+    mut on_event: C,
 ) -> Result<(), TranslateError>
 where
     T: Send + Sync,
     R: Send,
     W: Fn(usize, &T, &mut Env<'a>) -> Result<R, TranslateError> + Sync,
-    C: FnMut(usize, R) -> Result<(), TranslateError>,
+    C: FnMut(PoolEvent<R>) -> Result<(), TranslateError>,
 {
     if tasks.is_empty() {
         return Ok(());
     }
-    // 单任务或单线程时不必创建线程池；顺序执行时保留滚动历史。
-    if workers <= 1 || tasks.len() <= 1 {
-        let mut local = base_env.clone();
-        for (idx, task) in tasks.iter().enumerate() {
-            if cancel.is_cancelled() {
-                return Err(TranslateError::Cancelled);
-            }
-            let result = work(idx, task, &mut local)?;
-            on_result(idx, result)?;
-        }
-        return Ok(());
-    }
 
-    let n_workers = workers.min(tasks.len());
+    let n_workers = workers.max(1).min(tasks.len());
     let (tx, rx) = mpsc::channel::<(usize, Result<R, TranslateError>)>();
     let next = AtomicUsize::new(0);
     let abort = AtomicBool::new(false);
@@ -702,21 +713,34 @@ where
             });
         }
         drop(tx);
-        while let Ok((idx, result)) = rx.recv() {
-            if first_err.is_some() {
-                continue;
-            }
-            match result {
-                Ok(value) => {
-                    if let Err(e) = on_result(idx, value) {
-                        first_err = Some(e);
-                        abort.store(true, Ordering::SeqCst);
+        loop {
+            match rx.recv_timeout(Duration::from_millis(250)) {
+                Ok((idx, result)) => {
+                    if first_err.is_some() {
+                        continue;
+                    }
+                    match result {
+                        Ok(value) => {
+                            if let Err(e) = on_event(PoolEvent::Result(idx, value)) {
+                                first_err = Some(e);
+                                abort.store(true, Ordering::SeqCst);
+                            }
+                        }
+                        Err(e) => {
+                            first_err = Some(e);
+                            abort.store(true, Ordering::SeqCst);
+                        }
                     }
                 }
-                Err(e) => {
-                    first_err = Some(e);
-                    abort.store(true, Ordering::SeqCst);
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if first_err.is_none() && !cancel.is_cancelled() {
+                        if let Err(e) = on_event(PoolEvent::Tick) {
+                            first_err = Some(e);
+                            abort.store(true, Ordering::SeqCst);
+                        }
+                    }
                 }
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
         }
     });
@@ -918,6 +942,7 @@ fn commit_batch(
     kind: StoreKind,
     outcomes: Vec<BatchOutcome>,
 ) {
+    let entries = outcomes.len();
     let mut changed_success = false;
     let mut changed_failed = false;
     for outcome in outcomes {
@@ -951,6 +976,7 @@ fn commit_batch(
         }
         calculate_progress(env, data);
     }
+    env.record_speed(entries);
     if changed_success {
         if let Err(e) = save_store(env, data, kind, true) {
             env.log_ts(e.message());
@@ -993,9 +1019,15 @@ fn kv_or_tpp_pass(
         &cancel,
         &base,
         |_idx, task, local| process_batch_task(local, task, kind),
-        |_idx, outcomes| {
-            commit_batch(env, data, kind, outcomes);
-            Ok(())
+        |event| match event {
+            PoolEvent::Result(_idx, outcomes) => {
+                commit_batch(env, data, kind, outcomes);
+                Ok(())
+            }
+            PoolEvent::Tick => {
+                env.tick_speed();
+                Ok(())
+            }
         },
     )
 }
@@ -1068,29 +1100,36 @@ fn srt_pass(
         &cancel,
         &base,
         |_idx, task, local| process_srt_task(local, task),
-        |_idx, outcome| {
-            let AnyData::Srt(srt) = data else {
-                return Ok(());
-            };
-            if outcome.failed {
-                let mut failed = outcome.value;
-                failed.text = outcome.result;
-                srt.failed.insert(outcome.key, failed);
-                if let Err(e) = save_with_retry(env, "翻译失败", || srt.save_failed()) {
-                    env.log_ts(e.message());
-                }
-            } else {
-                let mut translated = outcome.value;
-                translated.text = outcome.result.clone();
-                srt.successful.insert(outcome.key, translated);
-                if let Err(e) = save_with_retry(env, "翻译成功", || srt.save_successful()) {
-                    env.log_ts(e.message());
-                }
-                env.add_history(&outcome.source, &outcome.result);
-                env.log_pair(&outcome.source, &outcome.result);
+        |event| match event {
+            PoolEvent::Tick => {
+                env.tick_speed();
+                Ok(())
             }
-            env.emit(EngineEvent::Progress(srt.progress()));
-            Ok(())
+            PoolEvent::Result(_idx, outcome) => {
+                let AnyData::Srt(srt) = data else {
+                    return Ok(());
+                };
+                if outcome.failed {
+                    let mut failed = outcome.value;
+                    failed.text = outcome.result;
+                    srt.failed.insert(outcome.key, failed);
+                    if let Err(e) = save_with_retry(env, "翻译失败", || srt.save_failed()) {
+                        env.log_ts(e.message());
+                    }
+                } else {
+                    let mut translated = outcome.value;
+                    translated.text = outcome.result.clone();
+                    srt.successful.insert(outcome.key, translated);
+                    if let Err(e) = save_with_retry(env, "翻译成功", || srt.save_successful()) {
+                        env.log_ts(e.message());
+                    }
+                    env.add_history(&outcome.source, &outcome.result);
+                    env.log_pair(&outcome.source, &outcome.result);
+                }
+                env.emit(EngineEvent::Progress(srt.progress()));
+                env.record_speed(1);
+                Ok(())
+            }
         },
     )
 }
@@ -1187,49 +1226,57 @@ fn txt_pass(
         &cancel,
         &base,
         |_idx, task, local| process_txt_task(local, task),
-        |_idx, outcomes| {
-            let mut changed_success = false;
-            let mut changed_failed = false;
-            for outcome in outcomes {
-                {
-                    let AnyData::Txt(txt) = &mut *data else {
-                        return Ok(());
-                    };
-                    if outcome.failed {
-                        txt.failed.insert(outcome.key, outcome.result.clone());
-                        changed_failed = true;
-                    } else {
-                        txt.successful.insert(outcome.key, outcome.result.clone());
-                        changed_success = true;
+        |event| match event {
+            PoolEvent::Tick => {
+                env.tick_speed();
+                Ok(())
+            }
+            PoolEvent::Result(_idx, outcomes) => {
+                let entries = outcomes.len();
+                let mut changed_success = false;
+                let mut changed_failed = false;
+                for outcome in outcomes {
+                    {
+                        let AnyData::Txt(txt) = &mut *data else {
+                            return Ok(());
+                        };
+                        if outcome.failed {
+                            txt.failed.insert(outcome.key, outcome.result.clone());
+                            changed_failed = true;
+                        } else {
+                            txt.successful.insert(outcome.key, outcome.result.clone());
+                            changed_success = true;
+                        }
+                    }
+                    if !outcome.failed {
+                        env.add_history(&outcome.source, &outcome.result);
+                        env.log_pair(&outcome.source, &outcome.result);
+                    }
+                    calculate_progress(env, data);
+                }
+                env.record_speed(entries);
+                if changed_success {
+                    if let Err(e) = save_with_retry(env, "翻译成功", || {
+                        let AnyData::Txt(txt) = &*data else {
+                            return Ok(());
+                        };
+                        txt.save_successful()
+                    }) {
+                        env.log_ts(e.message());
                     }
                 }
-                if !outcome.failed {
-                    env.add_history(&outcome.source, &outcome.result);
-                    env.log_pair(&outcome.source, &outcome.result);
+                if changed_failed {
+                    if let Err(e) = save_with_retry(env, "翻译失败", || {
+                        let AnyData::Txt(txt) = &*data else {
+                            return Ok(());
+                        };
+                        txt.save_failed()
+                    }) {
+                        env.log_ts(e.message());
+                    }
                 }
-                calculate_progress(env, data);
+                Ok(())
             }
-            if changed_success {
-                if let Err(e) = save_with_retry(env, "翻译成功", || {
-                    let AnyData::Txt(txt) = &*data else {
-                        return Ok(());
-                    };
-                    txt.save_successful()
-                }) {
-                    env.log_ts(e.message());
-                }
-            }
-            if changed_failed {
-                if let Err(e) = save_with_retry(env, "翻译失败", || {
-                    let AnyData::Txt(txt) = &*data else {
-                        return Ok(());
-                    };
-                    txt.save_failed()
-                }) {
-                    env.log_ts(e.message());
-                }
-            }
-            Ok(())
         },
     )
 }
@@ -1238,7 +1285,6 @@ fn txt_pass(
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
-    use std::time::Duration;
 
     struct NoopComm;
 
@@ -1278,6 +1324,7 @@ mod tests {
             example: Vec::new(),
             verify: VerifyRule::None,
             history: VecDeque::new(),
+            speed: SpeedMeter::new(),
         };
         let active = AtomicUsize::new(0);
         let max_active = AtomicUsize::new(0);
@@ -1294,8 +1341,10 @@ mod tests {
                 active.fetch_sub(1, Ordering::SeqCst);
                 Ok(idx)
             },
-            |_idx, value| {
-                collected.push(value);
+            |event| {
+                if let PoolEvent::Result(_idx, value) = event {
+                    collected.push(value);
+                }
                 Ok(())
             },
         )

@@ -255,7 +255,7 @@ fn task_card(task: &Task, pal: &Palette, root: &AppRoot, cx: &mut Context<AppRoo
                 .font_family(mono_font_name())
                 .text_size(px(FS_12))
                 .text_color(pal.text_muted)
-                .child(format!("{:.1} Tokens/s", task.speed)),
+                .child(format!("{:.1} 条/秒", task.speed)),
         );
     }
 
