@@ -26,6 +26,7 @@ fn main() {
         .with_assets(AppAssets)
         .run(|cx: &mut App| {
             gpui_kit::init(cx);
+            aitranslator::assets::load_fonts(cx);
             theme::apply(cx);
 
             // 数据根目录：默认可执行文件所在目录；开发时可用环境变量覆盖。

@@ -135,34 +135,13 @@ pub fn is_dark(cx: &App) -> bool {
     tokens(cx).dark
 }
 
+/// UI 与等宽文本统一使用内嵌的 MiSans，保证不同机器上字形一致。
 pub fn ui_font_name() -> &'static str {
-    #[cfg(target_os = "windows")]
-    {
-        "Microsoft YaHei UI"
-    }
-    #[cfg(target_os = "macos")]
-    {
-        "PingFang SC"
-    }
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    {
-        "Noto Sans CJK SC"
-    }
+    crate::assets::FONT_FAMILY
 }
 
 pub fn mono_font_name() -> &'static str {
-    #[cfg(target_os = "windows")]
-    {
-        "Cascadia Mono"
-    }
-    #[cfg(target_os = "macos")]
-    {
-        "SF Mono"
-    }
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    {
-        "DejaVu Sans Mono"
-    }
+    crate::assets::FONT_FAMILY
 }
 
 // ───────────────────────────── 布局常量（唯一来源） ─────────────────────────────
