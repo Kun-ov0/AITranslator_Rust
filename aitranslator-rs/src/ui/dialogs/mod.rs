@@ -3,8 +3,6 @@
 //! 10 个对话框：消息、确认清除、软件声明、检查更新、任务设置、手动翻译设置、
 //! 更多配置、设置名称、清理规则测试、结果校验测试。
 
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
@@ -16,21 +14,31 @@ use gpui_kit::{
 use gpui_kit::assets::IconName;
 use gpui_kit::component::WindowExt;
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{Input, InputState, Textarea};
 use gpui_kit::component::select::{SearchableVec, Select, SelectState};
-use gpui_kit::component::tooltip::Tooltip;
 
 use crate::app::AppRoot;
-use crate::core::config::TemplateKind;
 use crate::core::paths;
 use crate::engine::rules::{CleanRule, VerifyRule};
 use crate::theme::*;
-use crate::ui::widgets::{BtnKind, help_tip, ico, icon_btn, text_btn};
+use crate::ui::widgets::{BtnKind, field_stack, help_tip, icon_btn, text_btn};
 
 type Callback = Box<dyn FnMut(&mut Window, &mut App)>;
 
-const DLG_BTN_W: f32 = 72.0;
-const DLG_BTN_H: f32 = 32.0;
+const DLG_BTN_W: f32 = DIALOG_BTN_W;
+const DLG_BTN_H: f32 = DIALOG_BTN_H;
+
+/// 对话框正文统一限高并内部滚动，避免竖版窗口下超出可视区域。
+fn scroll_body(id: &'static str, content: impl IntoElement) -> AnyElement {
+    div()
+        .id(id)
+        .w_full()
+        .min_w(px(0.0))
+        .max_h(px(DIALOG_CONTENT_MAX_H))
+        .overflow_y_scroll()
+        .child(content)
+        .into_any_element()
+}
 
 fn dlg_btn(
     pal: &Palette,
@@ -174,11 +182,12 @@ impl AppRoot {
             let v_enter = v_ok.clone();
             dialog
                 .title(title)
-                .w(px(width))
+                .w(px(width.clamp(DIALOG_W_SM, DIALOG_W_LG)))
+                .p(px(DIALOG_PAD))
                 .overlay_closable(false)
                 .keyboard(true)
                 .close_button(true)
-                .content(move |body, _window, _cx| body.child(v_content.clone()))
+                .content(move |body, _window, _cx| body.child(scroll_body("dialog-body-1", v_content.clone())))
                 .on_ok(move |_, window, cx| {
                     v_enter.update(cx, |v, cx| v.confirm(window, cx));
                     false
@@ -195,7 +204,16 @@ impl AppRoot {
         cx: &mut App,
     ) {
         self.open_message(
-            title, message, single, "确认", "取消", 320.0, window, cx, None, None,
+            title,
+            message,
+            single,
+            "确认",
+            "取消",
+            DIALOG_W_MD,
+            window,
+            cx,
+            None,
+            None,
         );
     }
 
@@ -219,7 +237,7 @@ impl AppRoot {
             false,
             confirm_label,
             cancel_label,
-            320.0,
+            DIALOG_W_MD,
             window,
             cx,
             Some(Box::new(move |w, c| {
@@ -276,7 +294,7 @@ impl AppRoot {
             true,
             "确认",
             "取消",
-            280.0,
+            DIALOG_W_SM,
             window,
             cx,
             None,
@@ -412,11 +430,12 @@ impl AppRoot {
             let v_enter = v_ok.clone();
             dialog
                 .title("确认清除")
-                .w(px(320.0))
+                .w(px(DIALOG_W_SM))
+                .p(px(DIALOG_PAD))
                 .overlay_closable(false)
                 .keyboard(true)
                 .close_button(true)
-                .content(move |body, _window, _cx| body.child(v_content.clone()))
+                .content(move |body, _window, _cx| body.child(scroll_body("dialog-body-2", v_content.clone())))
                 .on_ok(move |_, window, cx| {
                     v_enter.update(cx, |v, cx| v.confirm(window, cx));
                     false
@@ -460,40 +479,54 @@ impl Render for StatementView {
             "同意".to_string()
         };
         let agree_disabled = self.remaining > 0;
-        col.child(div().mt(px(8.0)).w_full().child(footer(
-            &pal,
-            vec![
-                dlg_btn(
-                    &pal,
-                    "stmt-agree",
-                    agree_label,
-                    BtnKind::Primary,
-                    agree_disabled,
-                    cx.listener(|this, _, window, cx| {
-                        if this.remaining > 0 {
-                            return;
-                        }
-                        window.close_dialog(cx);
-                        if let Some(mut cb) = this.on_agree.take() {
-                            cb(window, cx);
-                        }
-                    }),
-                ),
-                dlg_btn(
-                    &pal,
-                    "stmt-reject",
-                    "拒绝",
-                    BtnKind::Outline,
-                    false,
-                    cx.listener(|this, _, window, cx| {
-                        window.close_dialog(cx);
-                        if let Some(mut cb) = this.on_reject.take() {
-                            cb(window, cx);
-                        }
-                    }),
-                ),
-            ],
-        )))
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(SP_8))
+            .w_full()
+            .child(
+                div()
+                    .id("dialog-body-3")
+                    .w_full()
+                    .min_w(px(0.0))
+                    .max_h(px(DIALOG_CONTENT_MAX_H))
+                    .overflow_y_scroll()
+                    .child(col),
+            )
+            .child(footer(
+                &pal,
+                vec![
+                    dlg_btn(
+                        &pal,
+                        "stmt-agree",
+                        agree_label,
+                        BtnKind::Primary,
+                        agree_disabled,
+                        cx.listener(|this, _, window, cx| {
+                            if this.remaining > 0 {
+                                return;
+                            }
+                            window.close_dialog(cx);
+                            if let Some(mut cb) = this.on_agree.take() {
+                                cb(window, cx);
+                            }
+                        }),
+                    ),
+                    dlg_btn(
+                        &pal,
+                        "stmt-reject",
+                        "拒绝",
+                        BtnKind::Outline,
+                        false,
+                        cx.listener(|this, _, window, cx| {
+                            window.close_dialog(cx);
+                            if let Some(mut cb) = this.on_reject.take() {
+                                cb(window, cx);
+                            }
+                        }),
+                    ),
+                ],
+            ))
     }
 }
 
@@ -522,7 +555,8 @@ impl AppRoot {
             let v_content = v_builder.clone();
             dialog
                 .title("软件声明")
-                .w(px(280.0))
+                .w(px(DIALOG_W_SM))
+                .p(px(DIALOG_PAD))
                 .overlay_closable(false)
                 .keyboard(true)
                 .close_button(true)
@@ -609,7 +643,7 @@ impl Render for CheckUpdateView {
                 col = col.child(
                     div()
                         .id("update-notes")
-                        .max_h(px(240.0))
+                        .max_h(px(DIALOG_NOTES_MAX_H))
                         .overflow_y_scroll()
                         .w_full()
                         .text_size(px(FS_13))
@@ -629,8 +663,8 @@ impl Render for CheckUpdateView {
                             "update-download",
                             "去下载",
                             None,
-                            120.0,
-                            32.0,
+                            TEXT_BTN_WIDE,
+                            BUTTON_H,
                             BtnKind::Outline,
                             false,
                             false,
@@ -714,11 +748,12 @@ impl AppRoot {
             let v_content = v_builder.clone();
             dialog
                 .title("检查更新")
-                .w(px(280.0))
+                .w(px(DIALOG_W_MD))
+                .p(px(DIALOG_PAD))
                 .overlay_closable(false)
                 .keyboard(true)
                 .close_button(true)
-                .content(move |body, _window, _cx| body.child(v_content.clone()))
+                .content(move |body, _window, _cx| body.child(scroll_body("dialog-body-4", v_content.clone())))
         });
         let task = cx.background_spawn(async move { fetch_latest_release() });
         cx.spawn(async move |cx| {
@@ -813,7 +848,7 @@ impl Render for SetCommNameView {
                     .text_color(pal.text)
                     .child("请输入加载器配置的名称"),
             )
-            .child(Input::new(&self.input).w_full().h(px(32.0)));
+            .child(Input::new(&self.input).w_full().h(px(CONTROL_H)));
         if let Some(err) = &self.error {
             col = col.child(
                 div()
@@ -886,11 +921,12 @@ impl AppRoot {
             let v_enter = v_ok.clone();
             dialog
                 .title("设置名称")
-                .w(px(320.0))
+                .w(px(DIALOG_W_MD))
+                .p(px(DIALOG_PAD))
                 .overlay_closable(false)
                 .keyboard(true)
                 .close_button(true)
-                .content(move |body, _window, _cx| body.child(v_content.clone()))
+                .content(move |body, _window, _cx| body.child(scroll_body("dialog-body-5", v_content.clone())))
                 .on_ok(move |_, window, cx| {
                     v_enter.update(cx, |v, cx| v.submit(window, cx));
                     false
@@ -1002,19 +1038,21 @@ impl Render for SetTransView {
             .flex_col()
             .gap(px(SP_8))
             .w_full()
-            .child(
-                div()
-                    .text_size(px(FS_12))
-                    .text_color(pal.text)
-                    .child("请选择你的翻译模板:"),
-            )
-            .child(Select::new(&self.sel).w_full().h(px(32.0)))
+            .child(field_stack(
+                &pal,
+                "翻译模板",
+                Some("选择该任务使用的翻译模板；模板外的替换词可在下方继续添加。"),
+                Select::new(&self.sel)
+                    .w_full()
+                    .h(px(CONTROL_H))
+                    .placeholder("请选择翻译模板"),
+            ))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(SP_4))
-                    .mt(px(4.0))
+                    .mt(px(SP_4))
                     .child(
                         div()
                             .text_size(px(FS_12))
@@ -1028,7 +1066,7 @@ impl Render for SetTransView {
         let list_h = if n == 0 {
             0.0
         } else {
-            ((n as f32) * 32.0 - 4.0).min(200.0)
+            ((n as f32) * NUM_INPUT_H - SP_4).min(DIALOG_LIST_MAX_H)
         };
         let mut list = div()
             .id("set-trans-list")
@@ -1088,13 +1126,13 @@ impl Render for SetTransView {
                     .flex()
                     .items_center()
                     .gap(px(SP_4))
-                    .h(px(28.0))
+                    .h(px(NUM_INPUT_H))
                     .w_full()
                     .child(
                         div()
                             .flex_1()
                             .min_w(px(0.0))
-                            .child(Input::new(&row.from).w_full().h(px(28.0))),
+                            .child(Input::new(&row.from).w_full().h(px(NUM_INPUT_H))),
                     )
                     .child(
                         div()
@@ -1107,7 +1145,7 @@ impl Render for SetTransView {
                         div()
                             .flex_1()
                             .min_w(px(0.0))
-                            .child(Input::new(&row.to).w_full().h(px(28.0))),
+                            .child(Input::new(&row.to).w_full().h(px(NUM_INPUT_H))),
                     )
                     .child(up)
                     .child(down)
@@ -1238,11 +1276,12 @@ impl AppRoot {
             let v_enter = v_ok.clone();
             dialog
                 .title("任务设置")
-                .w(px(400.0))
+                .w(px(DIALOG_W_LG))
+                .p(px(DIALOG_PAD))
                 .overlay_closable(false)
                 .keyboard(true)
                 .close_button(true)
-                .content(move |body, _window, _cx| body.child(v_content.clone()))
+                .content(move |body, _window, _cx| body.child(scroll_body("dialog-body-6", v_content.clone())))
                 .on_ok(move |_, window, cx| {
                     v_enter.update(cx, |v, cx| v.confirm(window, cx));
                     false
@@ -1270,7 +1309,39 @@ impl Render for ManualSettingsView {
         let pal = tk.colors;
         let root = self.root.read(cx);
         let manual = &root.manual;
-        let mut col = div()
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(px(SP_12))
+            .w_full()
+            .child(field_stack(
+                &pal,
+                "人设",
+                Some("手动翻译时模型扮演的角色设定，留空则只发送下方提示词。"),
+                Textarea::new(&manual.system_prompt)
+                    .w_full()
+                    .h(px(PROMPT_AREA_H))
+                    .p(px(SP_6))
+                    .text_size(px(FS_12)),
+            ))
+            .child(field_stack(
+                &pal,
+                "提示词",
+                Some("附加在原文前的翻译指令，用于控制输出格式与语气。"),
+                Input::new(&manual.prompt).w_full().h(px(CONTROL_H)),
+            ))
+            .child(
+                div()
+                    .text_size(px(FS_12))
+                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                    .text_color(pal.text)
+                    .child("生成参数"),
+            )
+            .child(crate::ui::views::template::param_group(
+                &pal,
+                &manual.params,
+            ));
+        div()
             .id("manual-settings-view")
             .track_focus(&self.focus)
             .flex()
@@ -1279,32 +1350,12 @@ impl Render for ManualSettingsView {
             .w_full()
             .child(
                 div()
-                    .text_size(px(FS_12))
-                    .text_color(pal.text)
-                    .child("人设"),
-            )
-            .child(
-                Textarea::new(&manual.system_prompt)
+                    .id("dialog-body-7")
                     .w_full()
-                    .h(px(72.0))
-                    .p(px(SP_6))
-                    .text_size(px(FS_13)),
-            )
-            .child(
-                div()
-                    .text_size(px(FS_12))
-                    .text_color(pal.text)
-                    .child("提示词"),
-            )
-            .child(Input::new(&manual.prompt).w_full().h(px(32.0)))
-            .child(
-                div()
-                    .mt(px(4.0))
-                    .w_full()
-                    .child(crate::ui::views::template::param_group(
-                        &pal,
-                        &manual.params,
-                    )),
+                    .min_w(px(0.0))
+                    .max_h(px(DIALOG_CONTENT_MAX_H))
+                    .overflow_y_scroll()
+                    .child(body),
             )
             .child(footer(
                 &pal,
@@ -1318,9 +1369,7 @@ impl Render for ManualSettingsView {
                         window.close_dialog(cx);
                     }),
                 )],
-            ));
-        let _ = &mut col;
-        col
+            ))
     }
 }
 
@@ -1340,7 +1389,8 @@ impl AppRoot {
             let v_done = v_ok.clone();
             dialog
                 .title("手动翻译设置")
-                .w(px(320.0))
+                .w(px(DIALOG_W_MD))
+                .p(px(DIALOG_PAD))
                 .overlay_closable(false)
                 .keyboard(true)
                 .close_button(true)
@@ -1367,12 +1417,26 @@ impl Render for MoreLlamaView {
         div()
             .flex()
             .flex_col()
-            .gap(px(SP_12))
+            .gap(px(SP_8))
             .w_full()
+            .child(
+                div()
+                    .text_size(px(FS_12))
+                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                    .text_color(pal.text)
+                    .child("Flash attention"),
+            )
+            .child(
+                div()
+                    .text_size(px(FS_11))
+                    .text_color(pal.text_muted)
+                    .whitespace_normal()
+                    .child("开启后可降低显存占用并提升推理速度，部分模型或显卡可能不兼容。"),
+            )
             .child(
                 Checkbox::new("more-flash-attn")
                     .checked(checked)
-                    .label("Flash attention")
+                    .label("启用 Flash attention")
                     .on_change(cx.listener(|this, checked: &bool, _window, cx| {
                         let v = *checked;
                         this.root.update(cx, |root, cx| {
@@ -1411,11 +1475,12 @@ impl AppRoot {
             let v_done = v_ok.clone();
             dialog
                 .title("更多配置")
-                .w(px(320.0))
+                .w(px(DIALOG_W_SM))
+                .p(px(DIALOG_PAD))
                 .overlay_closable(false)
                 .keyboard(true)
                 .close_button(true)
-                .content(move |body, _window, _cx| body.child(v_content.clone()))
+                .content(move |body, _window, _cx| body.child(scroll_body("dialog-body-8", v_content.clone())))
                 .on_ok(move |_, window, cx| {
                     window.close_dialog(cx);
                     let _ = &v_done;
@@ -1486,7 +1551,7 @@ impl Render for TestCleanView {
                     .text_color(pal.text)
                     .child("请在下方输入您要测试的文本并点击[测试]按钮"),
             )
-            .child(Input::new(&self.input).w_full().h(px(32.0)));
+            .child(Input::new(&self.input).w_full().h(px(CONTROL_H)));
         if let Some(r) = &result {
             let (bg, fg, label): (gpui_kit::Hsla, gpui_kit::Hsla, String) = match r {
                 TestResult::NeedClean => (pal.danger, pal.on_accent, "需要清理".into()),
@@ -1501,7 +1566,7 @@ impl Render for TestCleanView {
                     .items_center()
                     .justify_center()
                     .w_full()
-                    .h(px(24.0))
+                    .h(px(RESULT_BANNER_H))
                     .rounded(px(R_4))
                     .bg(bg)
                     .text_color(fg)
@@ -1514,8 +1579,8 @@ impl Render for TestCleanView {
             "tc-test",
             "测试",
             None,
-            72.0,
-            32.0,
+            DLG_BTN_W,
+            DLG_BTN_H,
             BtnKind::Primary,
             testing,
             false,
@@ -1577,11 +1642,12 @@ impl AppRoot {
             let v_content = v_builder.clone();
             dialog
                 .title("测试")
-                .w(px(320.0))
+                .w(px(DIALOG_W_MD))
+                .p(px(DIALOG_PAD))
                 .overlay_closable(false)
                 .keyboard(true)
                 .close_button(true)
-                .content(move |body, _window, _cx| body.child(v_content.clone()))
+                .content(move |body, _window, _cx| body.child(scroll_body("dialog-body-9", v_content.clone())))
         });
     }
 }
@@ -1631,46 +1697,18 @@ impl Render for TestVerifyView {
                     .text_color(pal.text)
                     .child("请在下方输入您要测试的文本并点击[测试]按钮"),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(SP_8))
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(px(72.0))
-                            .text_size(px(FS_12))
-                            .text_color(pal.text)
-                            .child("翻译前文本"),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .child(Input::new(&self.before).w_full().h(px(32.0))),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(SP_8))
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(px(72.0))
-                            .text_size(px(FS_12))
-                            .text_color(pal.text)
-                            .child("翻译后文本"),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .child(Input::new(&self.after).w_full().h(px(32.0))),
-                    ),
-            );
+            .child(field_stack(
+                &pal,
+                "翻译前文本",
+                None,
+                Input::new(&self.before).w_full().h(px(CONTROL_H)),
+            ))
+            .child(field_stack(
+                &pal,
+                "翻译后文本",
+                None,
+                Input::new(&self.after).w_full().h(px(CONTROL_H)),
+            ));
         if let Some(r) = &result {
             let (bg, fg, label): (gpui_kit::Hsla, gpui_kit::Hsla, String) = match r {
                 TestResult::VerifyPass => (pal.success, pal.on_accent, "校验通过".into()),
@@ -1684,11 +1722,12 @@ impl Render for TestVerifyView {
                     .items_center()
                     .justify_center()
                     .w_full()
-                    .min_h(px(24.0))
+                    .min_h(px(RESULT_BANNER_H))
                     .rounded(px(R_4))
                     .bg(bg)
                     .text_color(fg)
                     .text_size(px(FS_12))
+                    .whitespace_normal()
                     .child(label),
             );
         }
@@ -1697,8 +1736,8 @@ impl Render for TestVerifyView {
             "tv-test",
             "测试",
             None,
-            72.0,
-            32.0,
+            DLG_BTN_W,
+            DLG_BTN_H,
             BtnKind::Primary,
             false,
             false,
@@ -1729,19 +1768,13 @@ impl AppRoot {
             let v_content = v_builder.clone();
             dialog
                 .title("测试")
-                .w(px(320.0))
+                .w(px(DIALOG_W_MD))
+                .p(px(DIALOG_PAD))
                 .overlay_closable(false)
                 .keyboard(true)
                 .close_button(true)
-                .content(move |body, _window, _cx| body.child(v_content.clone()))
+                .content(move |body, _window, _cx| body.child(scroll_body("dialog-body-10", v_content.clone())))
         });
     }
 }
 
-#[allow(dead_code)]
-fn _keep_unused(_: Option<TemplateKind>) {
-    let _ = ico(IconName::CircleQuestionMark, 12.0);
-    let _ = Tooltip::new("x");
-    let _ = TextareaState::new;
-    let _: Option<Rc<RefCell<Option<Callback>>>> = None;
-}

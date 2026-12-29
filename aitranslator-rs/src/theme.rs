@@ -130,6 +130,11 @@ pub fn tokens(cx: &App) -> Tokens {
         })
 }
 
+/// 当前是否为暗色主题。
+pub fn is_dark(cx: &App) -> bool {
+    tokens(cx).dark
+}
+
 pub fn ui_font_name() -> &'static str {
     #[cfg(target_os = "windows")]
     {
@@ -160,44 +165,95 @@ pub fn mono_font_name() -> &'static str {
     }
 }
 
-// ───────────────────────────── 布局常量（唯一来源：UI.md §3） ─────────────────────────────
+// ───────────────────────────── 布局常量（唯一来源） ─────────────────────────────
 
-pub const WIN_W: f32 = 400.0;
-pub const WIN_H: f32 = 600.0;
-pub const TITLEBAR_H: f32 = 30.0;
-pub const RAIL_W: f32 = 50.0;
+/// 默认窗口与最小窗口：480×760 竖版，可自由放大。
+pub const WIN_W: f32 = 480.0;
+pub const WIN_H: f32 = 760.0;
+pub const WIN_MIN_W: f32 = WIN_W;
+pub const WIN_MIN_H: f32 = WIN_H;
+pub const TITLEBAR_H: f32 = 32.0;
+/// 左侧窄栏：图标 + 两字短标签。
+pub const RAIL_W: f32 = 56.0;
+pub const RAIL_ITEM_H: f32 = 52.0;
+/// 视图头统一 48 高（原 64 高的紧凑版）。
 pub const HEADER_H: f32 = 48.0;
-pub const MODEL_BAR_H: f32 = 24.0;
-pub const CONTENT_PAD: f32 = 6.0;
-pub const CARD_W: f32 = 340.0;
-pub const CARD_H: f32 = 52.0;
-pub const CARD_GAP: f32 = 4.0;
-pub const LIST_VIEW_H: f32 = WIN_H - TITLEBAR_H - HEADER_H - MODEL_BAR_H;
-pub const LOG_LINE_H: f32 = 18.0;
+pub const HEADER_BTN_H: f32 = 28.0;
+pub const HEADER_ICON_BTN: f32 = 28.0;
+pub const HEADER_ICON: f32 = 15.0;
+pub const HEADER_GAP: f32 = SP_4;
+/// 底部模型信息条（支持两行换行）。
+pub const MODEL_BAR_H: f32 = 32.0;
+pub const MODEL_BAR_LINE_H: f32 = 14.0;
+pub const CONTENT_PAD: f32 = 8.0;
+pub const LIST_VIEW_H: f32 =
+    WIN_H - TITLEBAR_H - HEADER_H - MODEL_BAR_H;
 pub const LIST_INSET_X: f32 = 5.0;
+pub const CARD_W: f32 = WIN_W - RAIL_W - 2.0 * LIST_INSET_X;
+/// 未完成任务卡：上行文件名，下行状态 + 右对齐操作。
+pub const CARD_H: f32 = 58.0;
+/// 已完成任务卡：单行紧凑，文件名独占剩余宽度。
+pub const DONE_CARD_H: f32 = 48.0;
+pub const CARD_GAP: f32 = 4.0;
+pub const CARD_PAD_X: f32 = 8.0;
+pub const CARD_PAD_Y: f32 = 6.0;
+pub const DONE_CARD_PAD_Y: f32 = 4.0;
+pub const LOG_LINE_H: f32 = 18.0;
 pub const LOG_PAD_X: f32 = 10.0;
-pub const CARD_PAD_X: f32 = 10.0;
-pub const CARD_PAD_Y: f32 = 8.0;
-pub const DIALOG_W_SM: f32 = 280.0;
-pub const DIALOG_W_MD: f32 = 320.0;
-pub const DIALOG_W_LG: f32 = 400.0;
-/// 区块头 / 对话框按钮高度
+
+/// 对话框：适配 480 宽窄窗，最大宽度不超过窗口减去两侧留白。
+pub const DIALOG_W_SM: f32 = 320.0;
+pub const DIALOG_W_MD: f32 = 384.0;
+pub const DIALOG_W_LG: f32 = 432.0;
+pub const DIALOG_PAD: f32 = 12.0;
+pub const DIALOG_CONTENT_MAX_H: f32 = 520.0;
+pub const DIALOG_NOTES_MAX_H: f32 = 260.0;
+pub const DIALOG_LIST_MAX_H: f32 = 200.0;
+pub const DIALOG_BTN_W: f32 = 72.0;
+pub const DIALOG_BTN_H: f32 = 32.0;
+
+/// 通用控件尺寸。
 pub const BUTTON_H: f32 = 32.0;
+pub const CONTROL_H: f32 = 32.0;
+pub const NUM_INPUT_W: f32 = 84.0;
+pub const NUM_INPUT_H: f32 = 28.0;
+pub const TEXT_BTN_W: f32 = 64.0;
+pub const TEXT_BTN_WIDE: f32 = 104.0;
+pub const CHOICE_MIN_W: f32 = 96.0;
 pub const ICON_BTN_HEADER: f32 = 32.0;
 pub const ICON_BTN_CARD: f32 = 24.0;
 pub const ICON_BTN_SM: f32 = 20.0;
-pub const TEXT_BTN_W: f32 = 64.0;
+pub const CARD_ICON: f32 = 14.0;
 pub const MODEL_BAR_ICON: f32 = 12.0;
 pub const PROGRESS_H: f32 = 3.0;
 pub const HAIRLINE: f32 = 1.0;
+/// 视图头/下拉菜单与表单多行输入框等局部尺寸。
+pub const MENU_W: f32 = 220.0;
+pub const NEW_MENU_W: f32 = 132.0;
+pub const MENU_ITEM_H: f32 = 30.0;
+pub const PROMPT_AREA_H: f32 = 72.0;
+pub const PERCENT_COL_W: f32 = 52.0;
+pub const PRESET_DEFAULT_W: f32 = 80.0;
+pub const RESULT_BANNER_H: f32 = 24.0;
+pub const SPINNER_SM: f32 = 14.0;
+pub const HELP_TIP_SIZE: f32 = 16.0;
+pub const HELP_ICON: f32 = 13.0;
+pub const NAV_ICON: f32 = 18.0;
+pub const ACTION_ICON: f32 = 14.0;
+pub const INLINE_ICON: f32 = 12.0;
+/// 模型面板展开后的最大高度（窗口内滚动）。
+pub const MODEL_PANEL_MAX_H: f32 =
+    WIN_H - TITLEBAR_H - HEADER_H - MODEL_BAR_H;
 
-// ───────────────────────────── 字号阶梯（只有五档） ─────────────────────────────
+// ───────────────────────────── 字号阶梯 ─────────────────────────────
 
 pub const FS_11: f32 = 11.0;
 pub const FS_12: f32 = 12.0;
 pub const FS_13: f32 = 13.0;
 pub const FS_14: f32 = 14.0;
 pub const FS_15: f32 = 15.0;
+/// 视图头标题。
+pub const FS_18: f32 = 18.0;
 
 // ───────────────────────────── 圆角（只有三档） ─────────────────────────────
 
@@ -223,20 +279,32 @@ pub const DUR_WINDOW_MS: u64 = 200;
 
 // ───────────────────────────── 应用主题 ─────────────────────────────
 
-/// 在 `gpui_kit::init(cx)` 之后调用：把暗色令牌写入 gpui-kit 的主题语义槽。
+/// 在 `gpui_kit::init(cx)` 之后调用：安装默认暗色主题与灰度抗锯齿。
 pub fn apply(cx: &mut App) {
     // 暗色主题关闭 ClearType 子像素渲染，改用灰度抗锯齿，避免 125%/150% 缩放出现彩边和锯齿。
     cx.set_text_rendering_mode(gpui_kit::TextRenderingMode::Grayscale);
-    let palette = dark_palette();
+    set_dark(cx, true);
+}
+
+/// 切换暗色 / 亮色主题，并把项目语义色写回 gpui-kit 的主题槽。
+pub fn set_dark(cx: &mut App, dark: bool) {
+    let palette = if dark { dark_palette() } else { light_palette() };
     cx.set_global(Tokens {
         colors: palette,
         ui_font: ui_font_name().into(),
         mono_font: mono_font_name().into(),
-        dark: true,
+        dark,
     });
 
-    // 先切到暗色模式（会按内置配置重置颜色），再逐槽覆盖。
-    Theme::change(ThemeMode::Dark, None, cx);
+    Theme::change(
+        if dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        },
+        None,
+        cx,
+    );
     Theme::update(cx, |theme| {
         theme.font_family = ui_font_name().into();
         theme.mono_font_family = mono_font_name().into();
@@ -335,18 +403,19 @@ mod tests {
 
     #[test]
     fn layout_constants_match_spec() {
-        assert_eq!((WIN_W, WIN_H), (400.0, 600.0));
+        assert_eq!((WIN_W, WIN_H), (480.0, 760.0));
+        assert_eq!((WIN_MIN_W, WIN_MIN_H), (480.0, 760.0));
         assert_eq!(
             (TITLEBAR_H, RAIL_W, HEADER_H, MODEL_BAR_H),
-            (30.0, 50.0, 48.0, 24.0)
+            (32.0, 56.0, 48.0, 32.0)
         );
         assert_eq!(
-            (CARD_W, CARD_H, CARD_GAP, CONTENT_PAD),
-            (340.0, 52.0, 4.0, 6.0)
+            (CARD_H, DONE_CARD_H, CARD_GAP, CONTENT_PAD),
+            (58.0, 48.0, 4.0, 8.0)
         );
-        assert_eq!(
-            (CARD_W + 2.0 * CONTENT_PAD, CARD_W + 2.0 * CONTENT_PAD),
-            (352.0, 352.0)
-        );
+        assert_eq!(CARD_W, WIN_W - RAIL_W - 2.0 * LIST_INSET_X);
+        assert!(DIALOG_W_LG <= WIN_W - 2.0 * SP_16);
+        assert!(DIALOG_CONTENT_MAX_H < WIN_H - TITLEBAR_H);
+        assert_eq!(FS_18, 18.0);
     }
 }

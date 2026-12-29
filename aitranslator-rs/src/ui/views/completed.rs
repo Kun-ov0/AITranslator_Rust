@@ -14,7 +14,7 @@ use crate::ui::widgets::icon_btn;
 pub fn render(
     root: &mut AppRoot,
     tk: &Tokens,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut Context<AppRoot>,
 ) -> AnyElement {
     let pal = tk.colors;
@@ -49,10 +49,15 @@ pub fn render(
 
     let completed = &root.store.completed;
     let n = completed.len();
-    let row_h = CARD_H + CARD_GAP;
+    let row_h = DONE_CARD_H + CARD_GAP;
     let top = (-root.done_scroll.offset().y).max(px(0.0)).to_f64();
     let first = ((top / row_h as f64).floor() as usize).min(n.saturating_sub(1));
-    let visible = (LIST_VIEW_H / row_h).ceil() as usize + 2;
+    let view_h = (window.viewport_size().height.to_f64() as f32
+        - TITLEBAR_H
+        - HEADER_H
+        - MODEL_BAR_H)
+        .max(DONE_CARD_H);
+    let visible = (view_h / row_h).ceil() as usize + 2;
     let end = (first + visible).min(n);
     if first > 0 {
         list = list.child(div().flex_none().h(px(first as f32 * row_h)));
@@ -77,14 +82,15 @@ fn completed_card(task: &Task, pal: &Palette, cx: &mut Context<AppRoot>) -> AnyE
     let name_tip: SharedString = task.file_name.clone().into();
     let name_id: SharedString = format!("done-name-{}", task.dic_name).into();
 
+    // 常驻图标按钮 + Tooltip，不再挤占文件名宽度。
     let folder = {
         let d = dic.clone();
         icon_btn(
             pal,
             "done-folder",
             IconName::FolderOpen,
-            24.0,
-            14.0,
+            ICON_BTN_CARD,
+            CARD_ICON,
             Some("打开文件夹"),
             false,
             false,
@@ -100,8 +106,8 @@ fn completed_card(task: &Task, pal: &Palette, cx: &mut Context<AppRoot>) -> AnyE
             pal,
             "done-delete",
             IconName::X,
-            24.0,
-            14.0,
+            ICON_BTN_CARD,
+            CARD_ICON,
             Some("删除"),
             false,
             false,
@@ -119,11 +125,10 @@ fn completed_card(task: &Task, pal: &Palette, cx: &mut Context<AppRoot>) -> AnyE
         .min_w(px(0.0))
         .justify_center()
         .gap(px(SP_2))
-        .pr(px(SP_4))
         .child(
             div()
                 .id(name_id)
-                .max_w(px(200.0))
+                .w_full()
                 .text_size(px(FS_12))
                 .text_color(pal.text)
                 .whitespace_nowrap()
@@ -134,7 +139,7 @@ fn completed_card(task: &Task, pal: &Palette, cx: &mut Context<AppRoot>) -> AnyE
         )
         .child(
             div()
-                .text_size(px(FS_12))
+                .text_size(px(FS_11))
                 .text_color(pal.text_muted)
                 .child("已完成"),
         );
@@ -147,9 +152,9 @@ fn completed_card(task: &Task, pal: &Palette, cx: &mut Context<AppRoot>) -> AnyE
         .flex_row()
         .items_center()
         .w_full()
-        .h(px(CARD_H))
+        .h(px(DONE_CARD_H))
         .px(px(CARD_PAD_X))
-        .py(px(CARD_PAD_Y))
+        .py(px(DONE_CARD_PAD_Y))
         .bg(pal.surface)
         .border_1()
         .border_color(pal.border)

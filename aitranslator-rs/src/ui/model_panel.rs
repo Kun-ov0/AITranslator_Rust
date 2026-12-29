@@ -1,4 +1,4 @@
-//! 模型加载面板（P10）：底部收起条 + 展开面板（模式、OpenAI / 内置加载器、预设行）。
+//! 模型加载面板（P10）：底部信息条 + 展开面板（接口类型、OpenAI / 内置加载器、预设行）。
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, IntoElement, Window, div, px, relative};
@@ -7,15 +7,17 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::Disableable;
 use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::component::select::Select;
-use gpui_kit::component::slider::Slider;
 use gpui_kit::component::switch::Switch;
 
 use crate::app::AppRoot;
-use crate::state::{SPEC_CONTEXT_SIZE, SPEC_GPU_LAYERS, parse_f64};
+use crate::state::{MODE_BUILTIN, MODE_OPENAI};
 use crate::theme::*;
-use crate::ui::widgets::{BtnKind, field_row, help_tip, ico, icon_btn, text_btn};
+use crate::ui::widgets::{
+    BtnKind, choice_btn, field_stack, help_tip, ico, icon_btn, numeric_field, text_btn,
+};
 
 const MORE_ICON: IconName = IconName::Settings2;
+const PRESET_SELECT_MIN_W: f32 = 180.0;
 
 pub fn render_model_bar(
     root: &AppRoot,
@@ -35,8 +37,8 @@ pub fn render_model_bar(
         .id("model-bar")
         .absolute()
         .bottom_0()
-        .left_0()
-        .w_full()
+        .left(px(RAIL_W))
+        .right_0()
         .h(px(MODEL_BAR_H))
         .flex()
         .items_center()
@@ -44,11 +46,22 @@ pub fn render_model_bar(
         .bg(pal.chrome)
         .border_t_1()
         .border_color(pal.border)
-        .text_size(px(FS_12))
+        .text_size(px(FS_11))
+        .line_height(px(MODEL_BAR_LINE_H))
         .text_color(pal.text_muted)
         .cursor_pointer()
         .hover(move |st| st.text_color(pal_c.text))
-        .child(text)
+        .child(
+            // 模型 / 模板信息过长时允许在两行内换行，不截断。
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .px(px(SP_24))
+                .text_center()
+                .whitespace_normal()
+                .overflow_hidden()
+                .child(text),
+        )
         .child(
             div()
                 .absolute()
@@ -57,7 +70,7 @@ pub fn render_model_bar(
                 .h_full()
                 .flex()
                 .items_center()
-                .child(ico(icon, 12.0)),
+                .child(ico(icon, MODEL_BAR_ICON)),
         )
         .on_click(cx.listener(|this, _, _window, cx| {
             this.show_model_panel = !this.show_model_panel;
@@ -86,48 +99,76 @@ pub fn render_panel(
     let openai_disabled = has_running || manual_busy;
     let builtin_fields_disabled = loaded || loading;
 
-    let mut col = div().flex().flex_col().w_full().gap(px(SP_8));
+    let mut col = div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .gap(px(SP_8));
 
-    // a. 模式
-    col = col.child(field_row(
+    // a. 接口类型：两个可换行的分段按钮。
+    col = col.child(field_stack(
         &pal,
-        "模式",
-        60.0,
-        Select::new(&root.comm_vm.sel_mode)
-            .w(px(120.0))
-            .h(px(32.0))
-            .disabled(mode_disabled),
+        "接口类型",
+        Some("选择本地内置加载器，或使用 OpenAI 兼容接口。"),
+        div()
+            .flex()
+            .flex_wrap()
+            .gap(px(SP_6))
+            .w_full()
+            .child(choice_btn(
+                &pal,
+                "comm-mode-builtin",
+                MODE_BUILTIN,
+                !is_openai,
+                mode_disabled,
+                cx.listener(|this, _, window, cx| {
+                    this.set_comm_mode(MODE_BUILTIN, window, cx);
+                    cx.notify();
+                }),
+            ))
+            .child(choice_btn(
+                &pal,
+                "comm-mode-openai",
+                MODE_OPENAI,
+                is_openai,
+                mode_disabled,
+                cx.listener(|this, _, window, cx| {
+                    this.set_comm_mode(MODE_OPENAI, window, cx);
+                    cx.notify();
+                }),
+            )),
     ));
 
     if is_openai {
-        // b. OpenAI 区
-        let pal_c = pal;
+        // b. OpenAI 区：全部纵向字段，标签和说明在上、输入框占满整行。
         col = col
-            .child(field_row(
+            .child(field_stack(
                 &pal,
                 "请求地址",
-                60.0,
+                Some("OpenAI 兼容接口的 Base URL，例如 http://127.0.0.1:5000/v1。"),
                 Input::new(&root.comm_vm.server_url)
                     .w_full()
-                    .h(px(30.0))
+                    .h(px(CONTROL_H))
                     .disabled(openai_disabled),
             ))
-            .child(field_row(
+            .child(field_stack(
                 &pal,
-                "API密钥",
-                60.0,
+                "API 密钥",
+                Some("可选；以 Bearer 方式随请求发送，本地服务可留空。"),
                 Input::new(&root.comm_vm.api_key)
                     .w_full()
-                    .h(px(30.0))
+                    .h(px(CONTROL_H))
                     .disabled(openai_disabled),
             ))
-            .child(
+            .child(field_stack(
+                &pal,
+                "关闭思考模式",
+                Some("翻译时按模型/服务商自动追加关闭思考参数（thinking.type=disabled、enable_thinking=false 等），省 Token 并加快响应；DeepSeek reasoner/R1 等强制思考模型除外。"),
                 div()
                     .flex()
                     .items_center()
                     .gap(px(SP_6))
                     .w_full()
-                    .h(px(22.0))
                     .child(
                         Switch::new("comm-disable-thinking")
                             .checked(root.comm.disable_thinking)
@@ -146,43 +187,32 @@ pub fn render_panel(
                     .child(help_tip(
                         &pal,
                         "comm-help-disable-thinking",
-                        "翻译时自动按模型/服务商追加关闭思考参数（如 thinking.type=disabled、enable_thinking=false），省 token 并加快响应；DeepSeek reasoner/R1 等强制思考模型除外",
+                        "翻译时自动按模型/服务商追加关闭思考参数，省 token 并加快响应；DeepSeek reasoner/R1 等强制思考模型除外。",
                     )),
-            )
-            .child(field_row(
+            ))
+            .child(field_stack(
                 &pal,
                 "模型",
-                60.0,
+                Some("服务端模型名称，例如 gpt-4o-mini、deepseek-chat 或 qwen-plus。"),
                 Input::new(&root.comm_vm.model)
                     .w_full()
-                    .h(px(30.0))
+                    .h(px(CONTROL_H))
                     .disabled(openai_disabled),
             ))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(SP_4))
+            .child(field_stack(
+                &pal,
+                "额外参数",
+                Some("JSON 对象，合并进请求体顶层，用于填写厂商特有字段。"),
+                Textarea::new(&root.comm_vm.extra)
                     .w_full()
-                    .child(
-                        div()
-                            .text_size(px(FS_12))
-                            .text_color(pal.text)
-                            .child("额外参数"),
-                    )
-                    .child(
-                        Textarea::new(&root.comm_vm.extra)
-                            .w_full()
-                            .h(px(64.0))
-                            .p(px(SP_6))
-                            .font_family(mono_font_name())
-                            .text_size(px(FS_12))
-                            .disabled(openai_disabled),
-                    ),
-            );
-        let _ = pal_c;
+                    .h(px(PROMPT_AREA_H))
+                    .p(px(SP_6))
+                    .font_family(mono_font_name())
+                    .text_size(px(FS_12))
+                    .disabled(openai_disabled),
+            ));
     } else {
-        // c. 内置区
+        // c. 内置区：模型路径、对话格式、GPU 层数、上下文长度全部纵向排列。
         let model_name = std::path::Path::new(&root.comm.model_path)
             .file_name()
             .and_then(|s| s.to_str())
@@ -197,7 +227,7 @@ pub fn render_panel(
             .justify_center()
             .gap(px(SP_6))
             .w_full()
-            .h(px(30.0))
+            .h(px(CONTROL_H))
             .px(px(SP_8))
             .rounded(px(R_6))
             .border_1()
@@ -208,9 +238,10 @@ pub fn render_panel(
             } else {
                 pal.text
             })
-            .child(ico(IconName::FolderOpen, 14.0))
+            .child(ico(IconName::FolderOpen, CARD_ICON))
             .child(
                 div()
+                    .min_w(px(0.0))
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
@@ -226,7 +257,12 @@ pub fn render_panel(
                     cx.notify();
                 }));
         }
-        col = col.child(model_btn);
+        col = col.child(field_stack(
+            &pal,
+            "模型路径",
+            Some("选择本地 GGUF 模型文件；加载后模型路径不可修改。"),
+            model_btn,
+        ));
 
         if loading || loaded {
             let pct = root.comm_progress.clamp(0.0, 100.0) / 100.0;
@@ -241,13 +277,13 @@ pub fn render_panel(
             );
         }
 
-        // 对话格式行
+        // 对话格式：标签 + 说明在上，动作在标题行右侧，下拉框占满整行。
         let view_btn = icon_btn(
             &pal,
             "comm-instruct-view",
             IconName::Eye,
-            24.0,
-            14.0,
+            ICON_BTN_CARD,
+            CARD_ICON,
             Some("查看"),
             builtin_fields_disabled,
             false,
@@ -260,8 +296,8 @@ pub fn render_panel(
             &pal,
             "comm-instruct-file",
             IconName::FileText,
-            24.0,
-            14.0,
+            ICON_BTN_CARD,
+            CARD_ICON,
             Some("打开文件"),
             builtin_fields_disabled,
             false,
@@ -274,8 +310,8 @@ pub fn render_panel(
             &pal,
             "comm-instruct-folder",
             IconName::FolderOpen,
-            24.0,
-            14.0,
+            ICON_BTN_CARD,
+            CARD_ICON,
             Some("打开文件夹"),
             builtin_fields_disabled,
             false,
@@ -287,108 +323,76 @@ pub fn render_panel(
         col = col.child(
             div()
                 .flex()
-                .items_center()
-                .gap(px(SP_6))
-                .w_full()
-                .child(
-                    div()
-                        .flex_none()
-                        .w(px(60.0))
-                        .text_size(px(FS_12))
-                        .text_color(pal.text)
-                        .child("对话格式"),
-                )
-                .child(
-                    div().flex_1().min_w(px(0.0)).child(
-                        Select::new(&root.comm_vm.sel_instruct)
-                            .w_full()
-                            .h(px(30.0))
-                            .disabled(builtin_fields_disabled),
-                    ),
-                )
-                .child(view_btn)
-                .child(file_btn)
-                .child(folder_btn),
-        );
-
-        // 两列滑杆组
-        let gpu = &root.comm_vm.gpu;
-        let ctxf = &root.comm_vm.ctx;
-        let disabled = loaded || loading;
-        col = col.child(
-            div()
-                .flex()
-                .gap(px(SP_8))
+                .flex_col()
+                .gap(px(SP_4))
                 .w_full()
                 .child(
                     div()
                         .flex()
-                        .flex_col()
+                        .items_center()
+                        .justify_between()
                         .gap(px(SP_4))
-                        .flex_1()
-                        .min_w(px(0.0))
+                        .w_full()
                         .child(
                             div()
-                                .text_size(px(FS_11))
-                                .text_color(pal.text_muted)
-                                .child("GPU Layer Count"),
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .text_size(px(FS_12))
+                                .text_color(pal.text)
+                                .child("对话格式"),
                         )
                         .child(
                             div()
                                 .flex()
+                                .flex_none()
                                 .items_center()
-                                .gap(px(SP_6))
-                                .w_full()
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(0.0))
-                                        .child(Slider::new(&gpu.slider).disabled(disabled)),
-                                )
-                                .child(
-                                    Input::new(&gpu.input)
-                                        .w(px(44.0))
-                                        .h(px(24.0))
-                                        .disabled(disabled),
-                                ),
+                                .gap(px(SP_2))
+                                .child(view_btn)
+                                .child(file_btn)
+                                .child(folder_btn),
                         ),
                 )
                 .child(
                     div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(SP_4))
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .child(
-                            div()
-                                .text_size(px(FS_11))
-                                .text_color(pal.text_muted)
-                                .child("Context Size"),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(SP_6))
-                                .w_full()
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(0.0))
-                                        .child(Slider::new(&ctxf.slider).disabled(disabled)),
-                                )
-                                .child(
-                                    Input::new(&ctxf.input)
-                                        .w(px(44.0))
-                                        .h(px(24.0))
-                                        .disabled(disabled),
-                                ),
-                        ),
+                        .text_size(px(FS_11))
+                        .text_color(pal.text_muted)
+                        .whitespace_normal()
+                        .child("选择模型使用的对话模板；可查看或打开模板文件与文件夹。"),
+                )
+                .child(
+                    Select::new(&root.comm_vm.sel_instruct)
+                        .w_full()
+                        .h(px(CONTROL_H))
+                        .placeholder("请选择对话格式")
+                        .disabled(builtin_fields_disabled),
                 ),
         );
 
-        // 动作行
+        // 单列数值项：标签 + 输入框一行，说明在下方。
+        let gpu = &root.comm_vm.gpu;
+        let ctxf = &root.comm_vm.ctx;
+        let disabled = loaded || loading;
+        col = col
+            .child(numeric_field(
+                &pal,
+                "GPU 层数",
+                "offload 到显卡的模型层数（0–50）。0 表示全部由 CPU 推理，越大越快但更占显存。",
+                Input::new(&gpu.input)
+                    .w(px(NUM_INPUT_W))
+                    .h(px(NUM_INPUT_H))
+                    .disabled(disabled),
+            ))
+            .child(numeric_field(
+                &pal,
+                "上下文长度",
+                "单次请求的上下文窗口（512–16384）。越大越占显存，按模型能力与显存选择。",
+                Input::new(&ctxf.input)
+                    .w(px(NUM_INPUT_W))
+                    .h(px(NUM_INPUT_H))
+                    .disabled(disabled),
+            ));
+
+        // 动作行：窄屏可换行。
         let (load_label, load_primary, load_disabled) = if loading {
             ("取消加载", false, false)
         } else if loaded {
@@ -403,7 +407,7 @@ pub fn render_panel(
                 load_label,
                 None,
                 120.0,
-                28.0,
+                HEADER_BTN_H,
                 BtnKind::Primary,
                 load_disabled,
                 false,
@@ -420,7 +424,7 @@ pub fn render_panel(
                 load_label,
                 None,
                 120.0,
-                28.0,
+                HEADER_BTN_H,
                 BtnKind::Outline,
                 load_disabled,
                 false,
@@ -443,7 +447,7 @@ pub fn render_panel(
             "更多",
             Some(MORE_ICON),
             72.0,
-            28.0,
+            HEADER_BTN_H,
             BtnKind::Outline,
             false,
             false,
@@ -456,14 +460,16 @@ pub fn render_panel(
         col = col.child(
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
+                .gap(px(SP_8))
                 .w_full()
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(SP_8))
+                        .gap(px(SP_6))
                         .child(state_btn)
                         .child(load_btn),
                 )
@@ -496,21 +502,22 @@ pub fn render_panel(
         );
     }
 
-    // d. 预设行
+    // d. 预设行：标签在上，选择器自适应宽度，操作按钮可换行。
     if !has_running && !manual_busy && !loaded && !loading {
         let has_sel = root.comm_preset.is_some();
-        let preset_select = div().w(px(185.0)).child(
+        let preset_select = div().flex_1().min_w(px(PRESET_SELECT_MIN_W)).child(
             Select::new(&root.comm_vm.sel_preset)
-                .w(px(185.0))
-                .h(px(25.0))
+                .w_full()
+                .h(px(CONTROL_H))
+                .placeholder("请选择预设")
                 .disabled(false),
         );
         let plus = icon_btn(
             &pal,
             "preset-new",
             IconName::Plus,
-            25.0,
-            14.0,
+            ICON_BTN_CARD,
+            CARD_ICON,
             Some("新建"),
             false,
             false,
@@ -527,8 +534,8 @@ pub fn render_panel(
             &pal,
             "preset-rename",
             IconName::PenLine,
-            25.0,
-            14.0,
+            ICON_BTN_CARD,
+            CARD_ICON,
             Some("重命名"),
             !has_sel,
             false,
@@ -547,8 +554,8 @@ pub fn render_panel(
             &pal,
             "preset-delete",
             IconName::Trash,
-            25.0,
-            14.0,
+            ICON_BTN_CARD,
+            CARD_ICON,
             Some("删除"),
             !has_sel,
             false,
@@ -561,8 +568,8 @@ pub fn render_panel(
             &pal,
             "preset-save",
             IconName::Save,
-            25.0,
-            14.0,
+            ICON_BTN_CARD,
+            CARD_ICON,
             Some("保存"),
             !has_sel,
             false,
@@ -584,36 +591,73 @@ pub fn render_panel(
         col = col.child(
             div()
                 .flex()
-                .items_center()
-                .gap(px(SP_2))
+                .flex_col()
+                .gap(px(SP_4))
                 .w_full()
-                .child(preset_select)
-                .child(plus)
-                .child(rename)
-                .child(delete)
-                .child(save)
-                .child(default_btn),
+                .child(
+                    div()
+                        .text_size(px(FS_12))
+                        .text_color(pal.text)
+                        .child("加载器预设"),
+                )
+                .child(
+                    div()
+                        .text_size(px(FS_11))
+                        .text_color(pal.text_muted)
+                        .whitespace_normal()
+                        .child("切换、保存或删除加载器预设；「设为默认」会在下次启动时自动选中。"),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(SP_6))
+                        .w_full()
+                        .child(preset_select)
+                        .child(plus)
+                        .child(rename)
+                        .child(delete)
+                        .child(save)
+                        .child(default_btn),
+                ),
         );
     }
+
+    let scroll = div()
+        .id("model-panel-scroll")
+        .flex()
+        .flex_col()
+        .w_full()
+        .min_h(px(0.0))
+        .max_h(px(MODEL_PANEL_MAX_H))
+        .overflow_y_scroll()
+        .track_scroll(&root.model_scroll)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .px(px(SP_12))
+                .py(px(SP_8))
+                .child(col),
+        );
 
     let mut panel = div()
         .id("model-panel")
         .absolute()
         .bottom(px(MODEL_BAR_H))
-        .left_0()
-        .w_full()
-        .px(px(SP_12))
-        .pt(px(SP_12))
-        .pb(px(SP_12))
+        .left(px(RAIL_W))
+        .right_0()
         .flex()
         .flex_col()
         .bg(pal.raised)
         .border_t_1()
         .border_color(pal.border)
-        .rounded_t(px(R_8))
+        .rounded(px(R_8))
         .shadow_lg()
         .occlude()
-        .child(col);
+        .child(scroll);
 
     if let Some(overlay) = &root.comm_overlay {
         panel = panel.relative().child(
@@ -652,8 +696,8 @@ fn default_preset_btn(
         .items_center()
         .justify_center()
         .gap(px(SP_4))
-        .w(px(80.0))
-        .h(px(25.0))
+        .w(px(PRESET_DEFAULT_W))
+        .h(px(HEADER_BTN_H))
         .rounded(px(R_6))
         .border_1()
         .border_color(pal.border)
@@ -663,7 +707,7 @@ fn default_preset_btn(
         } else {
             pal.text
         })
-        .child(ico(IconName::Flag, 12.0))
+        .child(ico(IconName::Flag, INLINE_ICON))
         .child("设为默认")
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx));
     if !disabled {
@@ -675,9 +719,3 @@ fn default_preset_btn(
     b.into_any_element()
 }
 
-#[allow(dead_code)]
-fn _keep(v: Option<f64>) -> Option<f64> {
-    v.and_then(|x| SPEC_GPU_LAYERS.clamp(x).into())
-        .or_else(|| parse_f64("0"))
-        .map(|v| SPEC_CONTEXT_SIZE.clamp(v))
-}

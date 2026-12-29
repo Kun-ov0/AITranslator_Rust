@@ -129,8 +129,10 @@ pub struct AppRoot {
     pub log_scroll: ScrollHandle,
     pub list_scroll: ScrollHandle,
     pub done_scroll: ScrollHandle,
+    pub model_scroll: ScrollHandle,
     pub log_follow: bool,
     pub drag_hover: bool,
+    pub dark_theme: bool,
 
     tx: Arc<Mutex<Sender<BgMsg>>>,
     rx: Receiver<BgMsg>,
@@ -247,8 +249,10 @@ impl AppRoot {
             log_scroll: ScrollHandle::new(),
             list_scroll: ScrollHandle::new(),
             done_scroll: ScrollHandle::new(),
+            model_scroll: ScrollHandle::new(),
             log_follow: true,
             drag_hover: false,
+            dark_theme: crate::theme::is_dark(cx),
             tx: Arc::new(Mutex::new(tx)),
             rx,
             active_job: None,
@@ -737,6 +741,12 @@ impl AppRoot {
         cfg.flash_attention = self.comm.flash_attention;
         cfg.auto_load_model = self.comm.auto_load_model;
         self.comm_current = cfg;
+    }
+
+    /// 模型面板的「接口类型」按钮直接切换通讯器类型。
+    pub fn set_comm_mode(&mut self, value: &str, window: &mut Window, cx: &mut App) {
+        select_value(&self.comm_vm.sel_mode, value, window, cx);
+        self.on_select_confirm(SelId::CommMode, value.to_string(), window, cx);
     }
 
     pub fn start_task(&mut self, dic: &str, window: &mut Window, cx: &mut App) {

@@ -152,7 +152,7 @@ pub fn text_btn(
         .text_size(px(FS_13))
         .font_weight(gpui_kit::FontWeight::MEDIUM);
     if let Some(ic) = icon {
-        d = d.child(ico(ic, 14.0));
+        d = d.child(ico(ic, ACTION_ICON));
     }
     d = d.child(label.into());
     if let Some(b) = border {
@@ -205,7 +205,154 @@ pub fn head_btn(
         label,
         Some(icon),
         TEXT_BTN_W,
-        BUTTON_H,
+        HEADER_BTN_H,
+        kind,
+        disabled,
+        false,
+        tip,
+        on_click,
+    )
+}
+
+/// 竖版表单字段：标签在上、可选说明在中、控件占满整行。
+pub fn field_stack(
+    pal: &Palette,
+    label: impl Into<SharedString>,
+    desc: Option<&'static str>,
+    control: impl IntoElement,
+) -> AnyElement {
+    let mut col = div()
+        .flex()
+        .flex_col()
+        .gap(px(SP_4))
+        .w_full()
+        .child(
+            div()
+                .text_size(px(FS_12))
+                .text_color(pal.text)
+                .whitespace_normal()
+                .child(label.into()),
+        );
+    if let Some(d) = desc {
+        col = col.child(
+            div()
+                .text_size(px(FS_11))
+                .text_color(pal.text_muted)
+                .whitespace_normal()
+                .child(d),
+        );
+    }
+    col.child(div().w_full().child(control)).into_any_element()
+}
+
+/// 数值字段：标签 + 输入框同一行，说明在下方可换行。
+pub fn numeric_field(
+    pal: &Palette,
+    label: impl Into<SharedString>,
+    desc: &'static str,
+    input: impl IntoElement,
+) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(SP_4))
+        .w_full()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(SP_8))
+                .w_full()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .text_size(px(FS_12))
+                        .text_color(pal.text)
+                        .whitespace_normal()
+                        .child(label.into()),
+                )
+                .child(div().flex_none().child(input)),
+        )
+        .child(
+            div()
+                .text_size(px(FS_11))
+                .text_color(pal.text_muted)
+                .whitespace_normal()
+                .child(desc),
+        )
+        .into_any_element()
+}
+
+/// 可换行的分段选择按钮（接口类型等）。
+pub fn choice_btn(
+    pal: &Palette,
+    id: &'static str,
+    label: &'static str,
+    selected: bool,
+    disabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
+) -> AnyElement {
+    let pal_c = *pal;
+    let (bg, fg, border) = if disabled {
+        (gpui_kit::transparent_black(), pal.text_disabled, pal.border)
+    } else if selected {
+        (pal.accent_soft, pal.accent, pal.accent)
+    } else {
+        (gpui_kit::transparent_black(), pal.text, pal.border)
+    };
+    let mut d = div()
+        .id(id)
+        .flex()
+        .flex_1()
+        .min_w(px(CHOICE_MIN_W))
+        .items_center()
+        .justify_center()
+        .px(px(SP_8))
+        .py(px(SP_6))
+        .rounded(px(R_6))
+        .border_1()
+        .border_color(border)
+        .bg(bg)
+        .text_size(px(FS_12))
+        .font_weight(gpui_kit::FontWeight::MEDIUM)
+        .text_color(fg)
+        .whitespace_normal()
+        .text_center()
+        .child(label);
+    if !disabled {
+        d = d.cursor_pointer().on_click(on_click);
+        if !selected {
+            d = d
+                .hover(move |st| st.bg(pal_c.overlay_hover).border_color(pal_c.border_strong))
+                .active(move |st| st.bg(pal_c.overlay_active));
+        } else {
+            d = d.active(move |st| st.bg(pal_c.overlay_active));
+        }
+    }
+    d.into_any_element()
+}
+
+/// 头部按钮（可指定宽度，文字不截断）。
+#[allow(clippy::too_many_arguments)]
+pub fn head_btn_w(
+    pal: &Palette,
+    id: &'static str,
+    label: impl Into<SharedString>,
+    icon: IconName,
+    w: f32,
+    kind: BtnKind,
+    disabled: bool,
+    tip: Option<&'static str>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
+) -> AnyElement {
+    text_btn(
+        pal,
+        id,
+        label,
+        Some(icon),
+        w,
+        HEADER_BTN_H,
         kind,
         disabled,
         false,
@@ -234,11 +381,11 @@ pub fn help_tip(pal: &Palette, id: &'static str, text: &'static str) -> AnyEleme
         .flex_none()
         .items_center()
         .justify_center()
-        .size(px(16.0))
+        .size(px(HELP_TIP_SIZE))
         .rounded(px(R_4))
         .text_color(pal.text_muted)
         .hover(move |st| st.text_color(pal.text))
-        .child(ico(IconName::CircleQuestionMark, 13.0))
+        .child(ico(IconName::CircleQuestionMark, HELP_ICON))
         .tooltip(move |window, cx| make_tooltip(text.clone(), window, cx))
         .into_any_element()
 }

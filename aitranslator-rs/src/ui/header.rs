@@ -11,7 +11,7 @@ use gpui_kit::component::tooltip::Tooltip;
 
 use crate::app::{ActiveView, AppRoot};
 use crate::theme::*;
-use crate::ui::widgets::{BtnKind, head_btn, ico, icon_btn};
+use crate::ui::widgets::{BtnKind, head_btn, head_btn_w, ico, icon_btn};
 
 pub fn render_header(
     root: &AppRoot,
@@ -34,29 +34,31 @@ pub fn render_header(
 
     if root.active == ActiveView::Templates {
         row = row
-            .gap(px(SP_6))
+            .gap(px(HEADER_GAP))
             .child(
                 div()
                     .flex_none()
-                    .text_size(px(FS_15))
+                    .text_size(px(FS_18))
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                     .text_color(pal.text)
                     .child(root.active.title()),
             )
             .child(
-                div().w(px(185.0)).child(
+                // 窄屏下由剩余宽度决定下拉框宽度，不再写死 185。
+                div().flex_1().min_w(px(0.0)).child(
                     Select::new(&root.template_vm.sel_config)
-                        .w(px(185.0))
-                        .h(px(32.0))
-                        .menu_width(px(220.0)),
+                        .w_full()
+                        .h(px(CONTROL_H))
+                        .placeholder("请选择模板")
+                        .menu_width(px(MENU_W)),
                 ),
             )
             .child(icon_btn(
                 &pal,
                 "tpl-open-folder",
                 IconName::FolderOpen,
-                32.0,
-                16.0,
+                HEADER_ICON_BTN,
+                HEADER_ICON,
                 Some("打开文件夹"),
                 false,
                 false,
@@ -86,7 +88,7 @@ pub fn render_header(
         .child(
             div()
                 .flex_none()
-                .text_size(px(FS_15))
+                .text_size(px(FS_18))
                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                 .text_color(pal.text)
                 .child(root.active.title()),
@@ -97,13 +99,13 @@ pub fn render_header(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(SP_6))
+                    .gap(px(HEADER_GAP))
                     .child(icon_btn(
                         &pal,
                         "un-start-all",
                         IconName::Play,
-                        32.0,
-                        16.0,
+                        HEADER_ICON_BTN,
+                        HEADER_ICON,
                         Some("全部开始"),
                         empty,
                         false,
@@ -116,8 +118,8 @@ pub fn render_header(
                         &pal,
                         "un-pause-all",
                         IconName::Pause,
-                        32.0,
-                        16.0,
+                        HEADER_ICON_BTN,
+                        HEADER_ICON,
                         Some("全部暂停"),
                         empty,
                         false,
@@ -152,11 +154,12 @@ pub fn render_header(
                     }),
                 ))
             }
-            ActiveView::Manual => div().flex().items_center().child(head_btn(
+            ActiveView::Manual => div().flex().items_center().child(head_btn_w(
                 &pal,
                 "manual-settings",
-                "设置",
+                "提示词与参数",
                 IconName::SlidersHorizontal,
+                TEXT_BTN_WIDE,
                 BtnKind::Outline,
                 false,
                 None,
@@ -216,18 +219,18 @@ fn new_task_button(
         .items_center()
         .justify_center()
         .gap(px(SP_4))
-        .h(px(32.0))
-        .w(px(64.0))
+        .h(px(HEADER_BTN_H))
+        .w(px(TEXT_BTN_W))
         .rounded(px(R_6))
         .border_1()
         .border_color(pal.border)
         .text_color(pal.text)
-        .text_size(px(FS_13))
+        .text_size(px(FS_12))
         .font_weight(gpui_kit::FontWeight::MEDIUM)
         .cursor_pointer()
-        .child(ico(IconName::Plus, 14.0))
+        .child(ico(IconName::Plus, ACTION_ICON))
         .child("新建")
-        .child(ico(IconName::ChevronDown, 12.0))
+        .child(ico(IconName::ChevronDown, INLINE_ICON))
         .on_click(on_click);
     if expanded {
         b = b.bg(pal.overlay_active).border_color(pal.border_strong);
@@ -259,14 +262,14 @@ pub fn render_new_menu(
             .flex()
             .items_center()
             .gap(px(SP_8))
-            .h(px(30.0))
+            .h(px(MENU_ITEM_H))
             .px(px(SP_8))
             .rounded(px(R_4))
             .text_color(pal.text)
             .text_size(px(FS_12))
             .cursor_pointer()
             .hover(move |st| st.bg(pal.overlay_hover))
-            .child(ico(icon, 14.0))
+            .child(ico(icon, CARD_ICON))
             .child(label)
             .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
             .on_click(move |ev, window, cx| on_click(ev, window, cx))
@@ -293,9 +296,9 @@ pub fn render_new_menu(
     div()
         .id("new-menu")
         .absolute()
-        .top(px(TITLEBAR_H + HEADER_H - 6.0))
+        .top(px(TITLEBAR_H + HEADER_H - SP_6))
         .right(px(SP_8))
-        .w(px(132.0))
+        .w(px(NEW_MENU_W))
         .p(px(SP_4))
         .flex()
         .flex_col()

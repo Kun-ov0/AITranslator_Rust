@@ -9,7 +9,7 @@ use crate::theme::*;
 pub fn render(
     root: &mut AppRoot,
     tk: &Tokens,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut Context<AppRoot>,
 ) -> AnyElement {
     let pal = tk.colors;
@@ -56,7 +56,12 @@ pub fn render(
     let total = rows.len();
     let top = (-root.log_scroll.offset().y).max(px(0.0)).to_f64();
     let first = ((top / LOG_LINE_H as f64).floor() as usize).min(total.saturating_sub(1));
-    let visible = (LIST_VIEW_H / LOG_LINE_H).ceil() as usize + 2;
+    let view_h = (window.viewport_size().height.to_f64() as f32
+        - TITLEBAR_H
+        - HEADER_H
+        - MODEL_BAR_H)
+        .max(LOG_LINE_H);
+    let visible = (view_h / LOG_LINE_H).ceil() as usize + 2;
     let end = (first + visible).min(total);
 
     let mut list = div()
@@ -70,7 +75,7 @@ pub fn render(
         .track_scroll(&root.log_scroll)
         .on_scroll(
             cx.listener(|this, ev: &gpui_kit::ScrollEvent, _window, cx| {
-                let dy = ev.delta.pixel_delta(px(16.0)).y;
+                let dy = ev.delta.pixel_delta(px(SP_16)).y;
                 if dy > px(0.0) {
                     this.log_follow = false;
                 }

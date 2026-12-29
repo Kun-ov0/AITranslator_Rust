@@ -29,7 +29,7 @@ pub fn state_label(state: TaskState) -> &'static str {
 pub fn render(
     root: &mut AppRoot,
     tk: &Tokens,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut Context<AppRoot>,
 ) -> AnyElement {
     let pal = tk.colors;
@@ -73,7 +73,12 @@ pub fn render(
     let row_h = CARD_H + CARD_GAP;
     let top = (-root.list_scroll.offset().y).max(px(0.0)).to_f64();
     let first = ((top / row_h as f64).floor() as usize).min(n.saturating_sub(1));
-    let visible = (LIST_VIEW_H / row_h).ceil() as usize + 2;
+    let view_h = (window.viewport_size().height.to_f64() as f32
+        - TITLEBAR_H
+        - HEADER_H
+        - MODEL_BAR_H)
+        .max(CARD_H);
+    let visible = (view_h / row_h).ceil() as usize + 2;
     let end = (first + visible).min(n);
     if first > 0 {
         list = list.child(div().flex_none().h(px(first as f32 * row_h)));
@@ -116,7 +121,7 @@ fn task_card(task: &Task, pal: &Palette, root: &AppRoot, cx: &mut Context<AppRoo
     let hide_play = matches!(state, TaskState::WaitMerge | TaskState::Merging);
     let _ = root;
 
-    // ── 右侧动作列 ──
+    // ── 底部右侧动作行 ──
     let mut actions = div().flex().flex_none().items_center().gap(px(SP_2));
     if show_settings {
         let d = dic.clone();
@@ -124,8 +129,8 @@ fn task_card(task: &Task, pal: &Palette, root: &AppRoot, cx: &mut Context<AppRoo
             pal,
             "task-settings",
             IconName::SlidersHorizontal,
-            24.0,
-            14.0,
+            ICON_BTN_CARD,
+            CARD_ICON,
             Some("翻译参数"),
             false,
             false,
@@ -141,8 +146,8 @@ fn task_card(task: &Task, pal: &Palette, root: &AppRoot, cx: &mut Context<AppRoo
             pal,
             "task-retry",
             IconName::RotateCcw,
-            24.0,
-            14.0,
+            ICON_BTN_CARD,
+            CARD_ICON,
             Some("重翻错误部分"),
             false,
             false,
@@ -156,8 +161,8 @@ fn task_card(task: &Task, pal: &Palette, root: &AppRoot, cx: &mut Context<AppRoo
             pal,
             "task-merge",
             IconName::GitMerge,
-            24.0,
-            14.0,
+            ICON_BTN_CARD,
+            CARD_ICON,
             Some("合并"),
             false,
             false,
@@ -173,8 +178,8 @@ fn task_card(task: &Task, pal: &Palette, root: &AppRoot, cx: &mut Context<AppRoo
             pal,
             "task-folder",
             IconName::FolderOpen,
-            24.0,
-            14.0,
+            ICON_BTN_CARD,
+            CARD_ICON,
             Some("打开文件夹"),
             false,
             false,
@@ -195,8 +200,8 @@ fn task_card(task: &Task, pal: &Palette, root: &AppRoot, cx: &mut Context<AppRoo
             pal,
             "task-play",
             icon,
-            24.0,
-            14.0,
+            ICON_BTN_CARD,
+            CARD_ICON,
             Some(tip),
             false,
             false,
@@ -212,8 +217,8 @@ fn task_card(task: &Task, pal: &Palette, root: &AppRoot, cx: &mut Context<AppRoo
             pal,
             "task-delete",
             IconName::X,
-            24.0,
-            14.0,
+            ICON_BTN_CARD,
+            CARD_ICON,
             Some("删除"),
             false,
             false,
@@ -224,18 +229,31 @@ fn task_card(task: &Task, pal: &Palette, root: &AppRoot, cx: &mut Context<AppRoo
         ));
     }
 
-    // ── 左侧信息 ──
+    // ── 上行：文件名独占整行，不再被操作按钮挤压 ──
     let name_tip: SharedString = task.file_name.clone().into();
     let name_id: SharedString = format!("task-name-{}", task.dic_name).into();
-    let mut second = div()
+    let title = div()
+        .id(name_id)
+        .w_full()
+        .text_size(px(FS_12))
+        .text_color(pal.text)
+        .whitespace_nowrap()
+        .overflow_hidden()
+        .text_ellipsis()
+        .child(task.file_name.clone())
+        .tooltip(move |window, cx| Tooltip::new(name_tip.clone()).build(window, cx));
+
+    // ── 下行左侧：进度、状态、速度 ──
+    let mut status = div()
         .flex()
         .items_center()
         .gap(px(SP_6))
         .min_w(px(0.0))
+        .overflow_hidden()
         .child(
             div()
                 .flex_none()
-                .w(px(52.0))
+                .w(px(PERCENT_COL_W))
                 .flex()
                 .justify_end()
                 .font_family(mono_font_name())
@@ -245,41 +263,33 @@ fn task_card(task: &Task, pal: &Palette, root: &AppRoot, cx: &mut Context<AppRoo
         )
         .child(
             div()
+                .flex_none()
                 .text_size(px(FS_12))
                 .text_color(pal.text_muted)
+                .whitespace_nowrap()
                 .child(state_label(state)),
         );
     if state == TaskState::Translating {
-        second = second.child(
+        status = status.child(
             div()
+                .flex_none()
                 .font_family(mono_font_name())
                 .text_size(px(FS_12))
                 .text_color(pal.text_muted)
+                .whitespace_nowrap()
                 .child(format!("{:.1} 条/秒", task.speed)),
         );
     }
 
-    let info = div()
+    let footer = div()
         .flex()
-        .flex_col()
-        .flex_1()
-        .min_w(px(0.0))
-        .justify_center()
-        .gap(px(SP_2))
-        .pr(px(SP_4))
-        .child(
-            div()
-                .id(name_id)
-                .max_w(px(200.0))
-                .text_size(px(FS_12))
-                .text_color(pal.text)
-                .whitespace_nowrap()
-                .overflow_hidden()
-                .text_ellipsis()
-                .child(task.file_name.clone())
-                .tooltip(move |window, cx| Tooltip::new(name_tip.clone()).build(window, cx)),
-        )
-        .child(second);
+        .items_center()
+        .justify_between()
+        .gap(px(SP_4))
+        .w_full()
+        .h(px(ICON_BTN_CARD))
+        .child(status)
+        .child(actions);
 
     let pct = (task.progress.clamp(0.0, 100.0) / 100.0) as f32;
     let progress = div()
@@ -297,8 +307,8 @@ fn task_card(task: &Task, pal: &Palette, root: &AppRoot, cx: &mut Context<AppRoo
         .relative()
         .flex()
         .flex_none()
-        .flex_row()
-        .items_center()
+        .flex_col()
+        .justify_between()
         .w_full()
         .h(px(CARD_H))
         .px(px(CARD_PAD_X))
@@ -309,8 +319,8 @@ fn task_card(task: &Task, pal: &Palette, root: &AppRoot, cx: &mut Context<AppRoo
         .rounded(px(R_6))
         .overflow_hidden()
         .hover(move |st| st.border_color(pal_c.border_strong))
-        .child(info)
-        .child(actions)
+        .child(title)
+        .child(footer)
         .child(progress)
         .into_any_element()
 }

@@ -60,14 +60,31 @@ pub fn render(
         );
     }
 
-    let input = div().flex().flex_1().min_h(px(0.0)).w_full().child(
-        Textarea::new(&root.manual.input)
-            .w_full()
-            .h_full()
-            .p(px(SP_8))
-            .text_size(px(FS_13))
-            .disabled(!enabled || busy),
-    );
+    let input = div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h(px(0.0))
+        .w_full()
+        .gap(px(SP_4))
+        .child(
+            div()
+                .flex_none()
+                .text_size(px(FS_12))
+                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                .text_color(pal.text)
+                .child("原文"),
+        )
+        .child(
+            div().flex().flex_1().min_h(px(0.0)).w_full().child(
+                Textarea::new(&root.manual.input)
+                    .w_full()
+                    .h_full()
+                    .p(px(SP_8))
+                    .text_size(px(FS_13))
+                    .disabled(!enabled || busy),
+            ),
+        );
 
     let btn = if busy {
         div()
@@ -84,7 +101,7 @@ pub fn render(
             .text_color(pal.on_accent)
             .text_size(px(FS_13))
             .font_weight(gpui_kit::FontWeight::MEDIUM)
-            .child(Spinner::new().with_size(px(14.0)).color(pal.on_accent))
+            .child(Spinner::new().with_size(px(SPINNER_SM)).color(pal.on_accent))
             .child("翻译中…")
     } else if enabled {
         let pal_c = pal;
@@ -157,10 +174,28 @@ pub fn render(
                 .flex_none()
                 .text_size(px(FS_12))
                 .text_color(pal.danger)
+                .whitespace_normal()
                 .child(err.clone()),
         );
     }
-    body = body.child(output);
+    body = body.child(
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.0))
+            .w_full()
+            .gap(px(SP_4))
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(px(FS_12))
+                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                    .text_color(pal.text)
+                    .child("译文"),
+            )
+            .child(output),
+    );
 
     if !enabled {
         col = col.opacity(0.45).child(

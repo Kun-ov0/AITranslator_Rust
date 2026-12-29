@@ -75,8 +75,8 @@ pub fn render_shell(
                     &pal,
                     "title-update",
                     IconName::ArrowDownToLine,
-                    24.0,
-                    14.0,
+                    ICON_BTN_CARD,
+                    CARD_ICON,
                     Some("检查更新"),
                     false,
                     false,
@@ -87,24 +87,10 @@ pub fn render_shell(
                 ))
                 .child(icon_btn(
                     &pal,
-                    "title-statement",
-                    IconName::Info,
-                    24.0,
-                    14.0,
-                    Some("软件声明"),
-                    false,
-                    false,
-                    cx.listener(|this, _, window, cx| {
-                        this.show_declaration_dialog(window, cx);
-                        cx.notify();
-                    }),
-                ))
-                .child(icon_btn(
-                    &pal,
                     "title-min",
                     IconName::Minus,
-                    24.0,
-                    14.0,
+                    ICON_BTN_CARD,
+                    CARD_ICON,
                     Some("最小化"),
                     false,
                     false,
@@ -117,8 +103,8 @@ pub fn render_shell(
                     &pal,
                     "title-close",
                     IconName::X,
-                    24.0,
-                    14.0,
+                    ICON_BTN_CARD,
+                    CARD_ICON,
                     Some("关闭"),
                     false,
                     true,
@@ -247,7 +233,10 @@ pub fn render_shell(
         let backdrop = div()
             .id("overlay-backdrop")
             .absolute()
-            .inset_0()
+            .left(px(RAIL_W))
+            .right_0()
+            .top(px(TITLEBAR_H))
+            .bottom_0()
             .occlude()
             .on_mouse_down(
                 gpui_kit::MouseButton::Left,

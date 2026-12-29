@@ -46,16 +46,19 @@ fn main() {
                 KeyBinding::new("escape", ui::CloseOverlay, Some("AITranslator")),
             ]);
 
-            let bounds = Bounds::centered(None, size(px(theme::WIN_W), px(theme::WIN_H)), cx);
+            let bounds =
+                Bounds::centered(None, size(px(theme::WIN_W), px(theme::WIN_H)), cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                // 默认 480×760 竖版，同时作为最小尺寸；可自由放大。
+                window_min_size: Some(size(px(theme::WIN_MIN_W), px(theme::WIN_MIN_H))),
                 titlebar: Some(TitlebarOptions {
                     title: Some("AI Translator".into()),
                     appears_transparent: true,
                     traffic_light_position: None,
                 }),
                 window_decorations: Some(WindowDecorations::Client),
-                is_resizable: false,
+                is_resizable: true,
                 is_minimizable: true,
                 is_movable: true,
                 focus: true,

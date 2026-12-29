@@ -207,6 +207,17 @@ impl ParamKey {
         }
     }
 
+    /// 生成参数的中文说明（展示在输入框下方，可换行）。
+    pub fn help(self) -> &'static str {
+        match self {
+            ParamKey::MaxTokens => "单次回复的最大 Token 数（1–8192），需要为译文留出足够空间。",
+            ParamKey::Temperature => "采样温度，越低越稳定，越高越随机；翻译建议 0.2–0.6（0–2）。",
+            ParamKey::FrequencyPenalty => "降低重复用词，值越高越少重复（−2–2）。",
+            ParamKey::PresencePenalty => "鼓励使用新词，值越高越少复述已有内容（−2–2）。",
+            ParamKey::TopP => "核采样阈值，与温度共同控制输出范围（0–1）。",
+        }
+    }
+
     pub fn spec(self) -> ParamSpec {
         match self {
             ParamKey::MaxTokens => SPEC_MAX_TOKENS,
